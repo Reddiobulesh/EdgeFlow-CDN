@@ -801,16 +801,7 @@ export default function App() {
   return (
     <>
       <div className="ambient-backdrop">
-        <video
-          className="ambient-video"
-          autoPlay
-          loop
-          muted
-          playsInline
-          poster="/images/hero-network.jpg"
-        >
-          <source src="/videos/cdn-network.mp4" type="video/mp4" />
-        </video>
+        <div className="ambient-photo" />
         <div className="ambient-grid" />
         <div className="aurora-orb orb-1" />
         <div className="aurora-orb orb-2" />
@@ -917,7 +908,20 @@ export default function App() {
         {/* PAGE 1: OVERVIEW & LIVE TOPOLOGY */}
         {activePage === "overview" && (
           <div className="page-stage">
-            <section className="hero-banner">
+            <section className="hero-banner slide-up-block">
+              <div className="hero-video-layer" aria-hidden="true">
+                <video
+                  className="hero-bg-video"
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  poster="/images/hero-network.jpg"
+                >
+                  <source src="/videos/cdn-network.mp4" type="video/mp4" />
+                </video>
+                <div className="hero-video-scrim" />
+              </div>
               <div className="hero-inner">
                 <div className="hero-copy">
                   <div className="hero-kicker">
@@ -999,7 +1003,7 @@ export default function App() {
             </section>
 
             {/* Live Kinetic Event Ticker */}
-            <div className="live-ticker-bar">
+            <div className="live-ticker-bar slide-up-block delay-1">
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <span className="radar-badge">
                   <span
@@ -1507,7 +1511,7 @@ export default function App() {
         {/* PAGE 2: REQUEST LAB & SIMULATOR */}
         {activePage === "lab" && (
           <div className="page-stage">
-            <section className="panel">
+            <section className="panel slide-up-block">
               <div className="panel-header">
                 <h2 className="panel-title">
                   <span className="title-icon-box">
@@ -1967,7 +1971,7 @@ export default function App() {
         {/* PAGE 3: EDGE CACHES & MULTI-EDGE PURGE */}
         {activePage === "caches" && (
           <div className="page-stage">
-            <section className="exec-kpi-strip">
+            <section className="exec-kpi-strip slide-up-block">
               {edgeCaches.map((ec) => {
                 const used = ec.cache_bytes ?? 0;
                 const max = ec.max_cache_bytes ?? 1;
@@ -2023,7 +2027,7 @@ export default function App() {
               })}
             </section>
 
-            <section className="panel">
+            <section className="panel slide-up-block delay-1">
               <div className="panel-header">
                 <h2 className="panel-title">
                   <span className="title-icon-box">
@@ -2292,7 +2296,7 @@ export default function App() {
         {/* PAGE 4: ORIGIN VAULT & CHAOS ENGINEERING */}
         {activePage === "origin" && (
           <div className="page-stage">
-            <section className="panel">
+            <section className="panel slide-up-block">
               <div className="panel-header">
                 <h2 className="panel-title">
                   <span className="title-icon-box">
