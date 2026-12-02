@@ -58,7 +58,9 @@ def create_gateway_app(
     }
 
     def _client_for_edge(edge_id: str) -> httpx.AsyncClient:
-        kwargs: dict[str, Any] = {"timeout": cfg.request_timeout_seconds}
+        kwargs: dict[str, Any] = {
+            "timeout": httpx.Timeout(cfg.request_timeout_seconds, connect=1.5)
+        }
         if edge_transports and edge_id in edge_transports:
             kwargs["transport"] = edge_transports[edge_id]
         return httpx.AsyncClient(**kwargs)
@@ -176,6 +178,8 @@ def create_gateway_app(
             "X-Gateway-Latency-Ms",
             "ETag",
             "Cache-Control",
+            "Content-Range",
+            "Accept-Ranges",
             "Age",
             "Warning",
         ],

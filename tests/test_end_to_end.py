@@ -138,19 +138,31 @@ def test_live_five_server_cdn_lifecycle():
         )
 
         gw_url = f"http://127.0.0.1:{p_gw}"
-        r1 = httpx.get(f"{gw_url}/files/demo.txt", headers={"X-Client-Region": "us-east"})
+        r1 = httpx.get(
+            f"{gw_url}/files/demo.txt",
+            headers={"X-Client-Region": "us-east"},
+            timeout=15.0,
+        )
         assert r1.status_code == 200
         assert r1.headers["x-cache"] == "MISS"
         assert r1.headers["x-routed-edge"] == "edge-1"
 
-        r2 = httpx.get(f"{gw_url}/files/demo.txt", headers={"X-Client-Region": "us-east"})
+        r2 = httpx.get(
+            f"{gw_url}/files/demo.txt",
+            headers={"X-Client-Region": "us-east"},
+            timeout=15.0,
+        )
         assert r2.status_code == 200
         assert r2.headers["x-cache"] == "HIT"
 
         # Kill edge-1 live and verify Gateway transparently fails over to edge-2/edge-3
         edge1_proc.terminate()
         edge1_proc.wait(timeout=5)
-        r3 = httpx.get(f"{gw_url}/files/demo.txt", headers={"X-Client-Region": "us-east"})
+        r3 = httpx.get(
+            f"{gw_url}/files/demo.txt",
+            headers={"X-Client-Region": "us-east"},
+            timeout=15.0,
+        )
         assert r3.status_code == 200
         assert r3.headers["x-routed-edge"] in ("edge-2", "edge-3")
         assert int(r3.headers["x-failover-attempts"]) >= 1

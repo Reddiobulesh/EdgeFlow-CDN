@@ -102,6 +102,14 @@ export interface RequestLogItem {
   origin_contacted: number;
 }
 
+export interface PurgeLogItem {
+  id: number;
+  timestamp: number;
+  target: string;
+  mode: string;
+  results: Record<string, { ok: boolean; status_code?: number; error?: string }>;
+}
+
 export interface FetchSimulationResult {
   status: number;
   cacheStatus: string;
@@ -111,6 +119,7 @@ export interface FetchSimulationResult {
   latencyMs: number;
   etag: string;
   cacheControl: string;
+  contentRange: string;
   age: string;
   warning: string;
   bodyPreview: string;
@@ -157,10 +166,18 @@ export async function getAnalyticsSummary(): Promise<AnalyticsSummary> {
 }
 
 export async function getRecentRequests(
-  limit = 30
+  limit = 50
 ): Promise<{ requests: RequestLogItem[] }> {
   return fetchJson<{ requests: RequestLogItem[] }>(
     `${GATEWAY_URL}/api/analytics/requests?limit=${limit}`
+  );
+}
+
+export async function getRecentPurges(
+  limit = 20
+): Promise<{ purges: PurgeLogItem[] }> {
+  return fetchJson<{ purges: PurgeLogItem[] }>(
+    `${GATEWAY_URL}/api/analytics/purges?limit=${limit}`
   );
 }
 
@@ -204,6 +221,39 @@ export async function saveOriginAsset(
   );
 }
 
+export async function updateAssetCacheControl(
+  adminKey: string,
+  filePath: string,
+  cacheControl: string
+): Promise<void> {
+  await fetchJson(
+    `${ORIGIN_URL}/api/origin/assets/${encodeURI(
+      filePath.replace(/^\/+/, "")
+    )}/cache-control`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Admin-Key": adminKey,
+      },
+      body: JSON.stringify({ cache_control: cacheControl }),
+    }
+  );
+}
+
+export async function deleteOriginAsset(
+  adminKey: string,
+  filePath: string
+): Promise<void> {
+  await fetchJson(
+    `${ORIGIN_URL}/api/origin/assets/${encodeURI(filePath.replace(/^\/+/, ""))}`,
+    {
+      method: "DELETE",
+      headers: { "X-Admin-Key": adminKey },
+    }
+  );
+}
+
 export async function purgeCdn(
   adminKey: string,
   payload: { file_path?: string; prefix?: string; purge_all?: boolean }
@@ -229,7 +279,8 @@ export async function simulateClientFetch(
   filePath: string,
   region: string,
   method: "GET" | "HEAD" = "GET",
-  ifNoneMatch = ""
+  ifNoneMatch = "",
+  rangeHeader = ""
 ): Promise<FetchSimulationResult> {
   const cleanPath = filePath.replace(/^\/+/, "");
   const headers: Record<string, string> = {};
@@ -239,10 +290,15 @@ export async function simulateClientFetch(
   if (ifNoneMatch) {
     headers["If-None-Match"] = ifNoneMatch;
   }
+  if (rangeHeader) {
+    headers["Range"] = rangeHeader;
+  }
 
   const started = performance.now();
   const resp = await fetch(
-    `${GATEWAY_URL}/files/${encodeURI(cleanPath)}?region=${encodeURIComponent(region)}&_t=${Date.now()}`,
+    `${GATEWAY_URL}/files/${encodeURI(cleanPath)}?region=${encodeURIComponent(
+      region
+    )}&_t=${Date.now()}`,
     {
       method,
       headers,
@@ -250,7 +306,8 @@ export async function simulateClientFetch(
     }
   );
   const elapsed = performance.now() - started;
-  const text = method === "HEAD" ? "(HEAD request — body omitted)" : await resp.text();
+  const text =
+    method === "HEAD" ? "(HEAD request — body omitted)" : await resp.text();
 
   return {
     status: resp.status,
@@ -258,11 +315,14 @@ export async function simulateClientFetch(
     routedEdge: resp.headers.get("x-routed-edge") || "unknown",
     routedRegion: resp.headers.get("x-routed-region") || "unknown",
     failoverAttempts: resp.headers.get("x-failover-attempts") || "0",
-    latencyMs: Number(resp.headers.get("x-gateway-latency-ms") || elapsed.toFixed(2)),
+    latencyMs: Number(
+      resp.headers.get("x-gateway-latency-ms") || elapsed.toFixed(2)
+    ),
     etag: resp.headers.get("etag") || "",
     cacheControl: resp.headers.get("cache-control") || "",
+    contentRange: resp.headers.get("content-range") || "",
     age: resp.headers.get("age") || "0",
     warning: resp.headers.get("warning") || "",
-    bodyPreview: text.slice(0, 1200),
+    bodyPreview: text.slice(0, 1400),
   };
 }
