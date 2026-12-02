@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Server,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Upload,
@@ -39,6 +40,7 @@ import {
   simulateClientFetch,
   simulateOriginFault,
 } from "./api";
+import { ParticleField } from "./components/ParticleField";
 import { PacketPulse, TopologyCanvas } from "./components/TopologyCanvas";
 
 function statusBadgeClass(status: string): string {
@@ -69,15 +71,15 @@ function AssetIcon({ path }: { path: string }) {
     return <FileImage size={14} color="#38bdf8" />;
   }
   if (path.endsWith(".json")) {
-    return <FileJson size={14} color="#f59e0b" />;
+    return <FileJson size={14} color="#fbbf24" />;
   }
   if (path.endsWith(".html") || path.endsWith(".css") || path.endsWith(".js")) {
-    return <FileCode2 size={14} color="#a78bfa" />;
+    return <FileCode2 size={14} color="#c084fc" />;
   }
   if (path.includes("private")) {
     return <Lock size={14} color="#f87171" />;
   }
-  return <FileText size={14} color="#4ade80" />;
+  return <FileText size={14} color="#34d399" />;
 }
 
 function RingGauge({
@@ -99,7 +101,7 @@ function RingGauge({
         cy="29"
         r={r}
         fill="none"
-        stroke="rgba(148, 163, 184, 0.16)"
+        stroke="rgba(148, 163, 184, 0.2)"
         strokeWidth="5"
       />
       <circle
@@ -119,7 +121,7 @@ function RingGauge({
         x="29"
         y="33"
         textAnchor="middle"
-        fill="#f1f5f9"
+        fill="#ffffff"
         fontSize="11"
         fontWeight="700"
         fontFamily="Space Grotesk, sans-serif"
@@ -128,6 +130,15 @@ function RingGauge({
       </text>
     </svg>
   );
+}
+
+function segmentColor(cacheStatus: string): string {
+  const s = cacheStatus.toUpperCase();
+  if (s === "HIT" || s === "HIT-COALESCED") return "#34d399";
+  if (s === "REVALIDATED" || s === "NEGATIVE-HIT") return "#38bdf8";
+  if (s === "STALE" || s === "BYPASS") return "#fbbf24";
+  if (s === "MISS") return "#c084fc";
+  return "#f87171";
 }
 
 export default function App() {
@@ -222,12 +233,14 @@ export default function App() {
       cacheStatus: res.cacheStatus,
       originHit,
       failoverAttempts: Number(res.failoverAttempts || 0),
-      clientRegion:
-        regionUsed === "auto" ? res.routedRegion : regionUsed,
+      clientRegion: regionUsed === "auto" ? res.routedRegion : regionUsed,
     });
   };
 
-  const handleSingleFetch = async (overridePath?: string, overrideRegion?: string) => {
+  const handleSingleFetch = async (
+    overridePath?: string,
+    overrideRegion?: string
+  ) => {
     const path = overridePath ?? simPath;
     const region = overrideRegion ?? simRegion;
     setBusy(true);
@@ -294,7 +307,7 @@ export default function App() {
       setSimResult(r3);
       emitPacket(r3, "ap-south");
 
-      showToast("Live tour completed: watched MISS -> HIT -> Regional Routing!");
+      showToast("Live Flow Tour completed: MISS -> HIT -> Regional Routing!");
       await refreshAll();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Tour failed");
@@ -328,7 +341,7 @@ export default function App() {
     setBusy(true);
     try {
       await saveOriginAsset(adminKey, editPath, editContent, editCacheControl);
-      showToast(`Saved ${editPath} to Origin with new ETag`);
+      showToast(`Saved ${editPath} to Origin with updated ETag`);
       await refreshAll();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Save asset failed");
@@ -385,6 +398,11 @@ export default function App() {
     simResult.status === 200 &&
     (simPath.endsWith(".svg") || simPath.endsWith(".html"));
 
+  const totalByStatus = (summary?.by_status || []).reduce(
+    (acc, item) => acc + item.count,
+    0
+  );
+
   return (
     <>
       <div className="ambient-backdrop">
@@ -393,6 +411,7 @@ export default function App() {
         <div className="aurora-orb orb-2" />
         <div className="aurora-orb orb-3" />
       </div>
+      <ParticleField />
 
       {toastMsg && <div className="toast-banner">{toastMsg}</div>}
 
@@ -400,7 +419,7 @@ export default function App() {
         {/* Hero Banner with Generated Global Fiber Artwork */}
         <section className="hero-banner">
           <div className="hero-inner">
-            <div>
+            <div className="hero-copy">
               <div className="hero-kicker">
                 <span className={`live-dot ${isOriginDown ? "danger" : ""}`} />
                 {isOriginDown
@@ -409,8 +428,11 @@ export default function App() {
               </div>
               <h1 className="hero-title">EdgeFlow CDN Control Plane</h1>
               <p className="hero-subtitle">
-                1 Authoritative Origin · 3 Regional Edge PoPs (US-East, EU-West,
-                AP-South) · Rendezvous Hashing, Singleflight Stampede Shield &
+                <span className="hl-cyan">1 Authoritative Origin</span> ·{" "}
+                <span className="hl-emerald">3 Regional Edge PoPs</span>{" "}
+                (US-East, EU-West, AP-South) ·{" "}
+                <span className="hl-violet">Rendezvous Hashing</span>,{" "}
+                <span className="hl-gold">Singleflight Stampede Shield</span> &{" "}
                 SQLite Persistence.
               </p>
             </div>
@@ -419,7 +441,7 @@ export default function App() {
               <div className="control-strip">
                 <input
                   className="input mono"
-                  style={{ width: 170, padding: "7px 10px" }}
+                  style={{ width: 175, padding: "8px 11px" }}
                   value={adminKey}
                   onChange={(e) => setAdminKey(e.target.value)}
                   placeholder="Admin Key"
@@ -429,15 +451,18 @@ export default function App() {
                   className="btn"
                   onClick={() => setAutoRefresh((v) => !v)}
                 >
-                  <Activity size={15} color={autoRefresh ? "#4ade80" : "#94a3b8"} />
-                  {autoRefresh ? "Live 3s" : "Paused"}
+                  <Activity
+                    size={15}
+                    color={autoRefresh ? "#34d399" : "#94a3b8"}
+                  />
+                  {autoRefresh ? "Live: 3s" : "Paused"}
                 </button>
-                <button className="btn" onClick={refreshAll}>
+                <button className="btn btn-primary" onClick={refreshAll}>
                   <RefreshCw size={15} />
-                  Sync
+                  Sync Cluster
                 </button>
                 <button
-                  className="btn btn-violet"
+                  className="btn btn-emerald"
                   disabled={busy}
                   onClick={handleVisualShowcase}
                 >
@@ -458,10 +483,13 @@ export default function App() {
               <div className="kpi-label">Total Gateway Requests</div>
               <div className="kpi-value">{summary?.total_requests ?? 0}</div>
               <div className="kpi-sub">
-                {formatBytes(summary?.total_bytes_served ?? 0)} delivered to visitors
+                <span className="hl-cyan">
+                  {formatBytes(summary?.total_bytes_served ?? 0)}
+                </span>{" "}
+                delivered globally
               </div>
             </div>
-            <Zap size={28} color="#38bdf8" />
+            <Zap size={30} color="#38bdf8" />
           </div>
 
           <div className="kpi-card">
@@ -471,12 +499,15 @@ export default function App() {
                 {summary?.hit_ratio_pct ?? 0}%
               </div>
               <div className="kpi-sub">
-                {summary?.cache_hits ?? 0} edge hits · {summary?.stale_served ?? 0} stale
+                <span className="hl-emerald">{summary?.cache_hits ?? 0}</span>{" "}
+                edge hits ·{" "}
+                <span className="hl-gold">{summary?.stale_served ?? 0}</span>{" "}
+                stale
               </div>
             </div>
             <RingGauge
               percent={summary?.hit_ratio_pct ?? 0}
-              color="#22c55e"
+              color="#34d399"
             />
           </div>
 
@@ -487,8 +518,14 @@ export default function App() {
                 {summary?.origin_offload_pct ?? 0}%
               </div>
               <div className="kpi-sub">
-                {originStats?.file_fetches ?? 0} full fetches ·{" "}
-                {originStats?.not_modified_304 ?? 0} 304s
+                <span className="hl-violet">
+                  {originStats?.file_fetches ?? 0}
+                </span>{" "}
+                full fetches ·{" "}
+                <span className="hl-cyan">
+                  {originStats?.not_modified_304 ?? 0}
+                </span>{" "}
+                304s
               </div>
             </div>
             <RingGauge
@@ -504,20 +541,122 @@ export default function App() {
                 {summary?.avg_latency_ms ?? 0} ms
               </div>
               <div className="kpi-sub">
-                Origin latency sim: {originStats?.simulated_delay_ms ?? 0} ms
+                Origin delay sim:{" "}
+                <span className="hl-gold">
+                  {originStats?.simulated_delay_ms ?? 0} ms
+                </span>
               </div>
             </div>
-            <Flame size={28} color="#a78bfa" />
+            <Flame size={30} color="#c084fc" />
           </div>
         </section>
 
-        {/* Interactive Animated Topology & Edge PoP Cluster */}
+        {/* Executive Shield & Traffic Distribution Showcase */}
+        <section className="exec-showcase">
+          <div className="exec-banner-card">
+            <img
+              src="/images/shield-analytics.jpg"
+              alt="EdgeFlow Origin Shield"
+              className="exec-thumb"
+            />
+            <div className="exec-copy">
+              <h3>
+                <ShieldCheck
+                  size={18}
+                  color="#34d399"
+                  style={{ verticalAlign: "text-bottom", marginRight: 6 }}
+                />
+                Origin Shield & High-Availability Guarantees
+              </h3>
+              <p>
+                Every repeat visit is served from{" "}
+                <span className="hl-emerald">regional Edge PoPs</span>,{" "}
+                concurrent bursts collapse via{" "}
+                <span className="hl-cyan">Singleflight Coalescing</span>, and{" "}
+                <span className="hl-gold">Stale-If-Error</span> keeps pages live
+                even during an Origin outage.
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <span className="badge badge-green">SQLite WAL Persistent</span>
+                <span className="badge badge-blue">LRU Bounded Cache</span>
+                <span className="badge badge-purple">Circuit Breaker Failover</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="breakdown-card">
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+              }}
+            >
+              <strong
+                style={{
+                  fontFamily: "var(--font-display)",
+                  fontSize: "1rem",
+                  color: "#ffffff",
+                }}
+              >
+                Live Cache Outcome Mix
+              </strong>
+              <span className="badge badge-blue">{totalByStatus} Total</span>
+            </div>
+
+            <div className="segment-bar">
+              {totalByStatus === 0 ? (
+                <div
+                  className="segment-part"
+                  style={{ width: "100%", background: "rgba(56, 189, 248, 0.25)" }}
+                />
+              ) : (
+                (summary?.by_status || []).map((item) => (
+                  <div
+                    key={item.cache_status}
+                    className="segment-part"
+                    title={`${item.cache_status}: ${item.count}`}
+                    style={{
+                      width: `${(item.count / totalByStatus) * 100}%`,
+                      background: segmentColor(item.cache_status),
+                    }}
+                  />
+                ))
+              )}
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              {(summary?.by_status || []).length === 0 ? (
+                <span style={{ fontSize: "0.82rem", color: "#cbd5e1" }}>
+                  Run <span className="hl-emerald">Live Flow Tour</span> or{" "}
+                  <span className="hl-cyan">Burst 20 Concurrent</span> to populate
+                  telemetry.
+                </span>
+              ) : (
+                (summary?.by_status || []).map((item) => (
+                  <span
+                    key={item.cache_status}
+                    className={statusBadgeClass(item.cache_status)}
+                  >
+                    {item.cache_status}: {item.count} ({item.avg_latency_ms}ms)
+                  </span>
+                ))
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Interactive Animated Topology & Edge PoP Cluster (Preserved) */}
         <section className="panel">
           <div className="panel-header">
             <h2 className="panel-title">
-              <Server size={18} /> Live Network Topology & Packet Flow
+              <span className="title-icon-box">
+                <Server size={17} />
+              </span>
+              Live Network Topology & Packet Flow
             </h2>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <span
                 className={statusBadgeClass(
                   isOriginDown
@@ -525,7 +664,10 @@ export default function App() {
                     : health?.origin.status || "unavailable"
                 )}
               >
-                Origin: {isOriginDown ? "503 SIMULATED" : health?.origin.status || "unknown"}
+                Origin:{" "}
+                {isOriginDown
+                  ? "503 SIMULATED"
+                  : health?.origin.status || "unknown"}
               </span>
               <span className={statusBadgeClass(health?.gateway || "unknown")}>
                 Gateway: {health?.gateway || "unknown"}
@@ -562,15 +704,22 @@ export default function App() {
                       alt={`${edge.edge_id} hardware node`}
                       className="node-thumb"
                     />
-                    <div style={{ flex: 1 }}>
+                    <div style={{ flex: 1, minWidth: 0 }}>
                       <div
                         style={{
                           display: "flex",
                           justifyContent: "space-between",
                           alignItems: "center",
+                          gap: 8,
                         }}
                       >
-                        <strong style={{ fontFamily: "var(--font-display)" }}>
+                        <strong
+                          style={{
+                            fontFamily: "var(--font-display)",
+                            fontSize: "1.02rem",
+                            color: "#ffffff",
+                          }}
+                        >
                           {edge.edge_id}
                         </strong>
                         <span className={statusBadgeClass(edge.status)}>
@@ -579,7 +728,7 @@ export default function App() {
                       </div>
                       <div
                         className="mono"
-                        style={{ fontSize: "0.76rem", color: "var(--cyan)" }}
+                        style={{ fontSize: "0.78rem", color: "#7dd3fc" }}
                       >
                         {edge.region} · {edge.url.replace("http://", "")}
                       </div>
@@ -591,14 +740,30 @@ export default function App() {
                   </div>
                   <div className="stat-row">
                     <span>
-                      Disk Cache: {formatBytes(used)} / {formatBytes(max)}
+                      Disk Cache:{" "}
+                      <strong style={{ color: "#7dd3fc" }}>
+                        {formatBytes(used)}
+                      </strong>{" "}
+                      / {formatBytes(max)}
                     </span>
-                    <span>{edge.details?.cached_items ?? 0} objects</span>
+                    <span className="hl-emerald">
+                      {edge.details?.cached_items ?? 0} objects
+                    </span>
                   </div>
                   <div className="stat-row">
-                    <span>Hits: {m.hits ?? 0}</span>
-                    <span>Misses: {m.misses ?? 0}</span>
-                    <span>304s: {m.revalidations ?? 0}</span>
+                    <span>
+                      Hits: <strong style={{ color: "#34d399" }}>{m.hits ?? 0}</strong>
+                    </span>
+                    <span>
+                      Misses:{" "}
+                      <strong style={{ color: "#c084fc" }}>{m.misses ?? 0}</strong>
+                    </span>
+                    <span>
+                      304s:{" "}
+                      <strong style={{ color: "#38bdf8" }}>
+                        {m.revalidations ?? 0}
+                      </strong>
+                    </span>
                   </div>
                   <div className="stat-row">
                     <span>Coalesced: {m.coalesced_hits ?? 0}</span>
@@ -616,7 +781,10 @@ export default function App() {
           <section className="panel">
             <div className="panel-header">
               <h2 className="panel-title">
-                <Zap size={18} /> Client Request Lab & Visual Preview
+                <span className="title-icon-box">
+                  <Zap size={17} />
+                </span>
+                Client Request Lab & Visual Preview
               </h2>
             </div>
 
@@ -668,7 +836,7 @@ export default function App() {
                   <option value="ap-south">ap-south (edge-3)</option>
                 </select>
               </div>
-              <div className="form-col" style={{ maxWidth: 100 }}>
+              <div className="form-col" style={{ maxWidth: 105 }}>
                 <label>Method</label>
                 <select
                   className="select"
@@ -710,14 +878,17 @@ export default function App() {
               </button>
               {simResult?.etag && (
                 <button
-                  className="btn"
+                  className="btn btn-emerald"
                   onClick={() => setSimIfNoneMatch(simResult.etag)}
                 >
                   Use Last ETag
                 </button>
               )}
               {simIfNoneMatch && (
-                <button className="btn" onClick={() => setSimIfNoneMatch("")}>
+                <button
+                  className="btn btn-warn"
+                  onClick={() => setSimIfNoneMatch("")}
+                >
                   Clear ETag
                 </button>
               )}
@@ -774,7 +945,7 @@ export default function App() {
                         className={`tab-btn ${
                           previewMode === "visual" ? "active" : ""
                         }`}
-                        style={{ padding: "4px 9px", fontSize: "0.75rem" }}
+                        style={{ padding: "5px 10px", fontSize: "0.76rem" }}
                         onClick={() => setPreviewMode("visual")}
                       >
                         <Eye size={13} /> Visual
@@ -783,7 +954,7 @@ export default function App() {
                         className={`tab-btn ${
                           previewMode === "raw" ? "active" : ""
                         }`}
-                        style={{ padding: "4px 9px", fontSize: "0.75rem" }}
+                        style={{ padding: "5px 10px", fontSize: "0.76rem" }}
                         onClick={() => setPreviewMode("raw")}
                       >
                         <Code2 size={13} /> Code
@@ -795,13 +966,15 @@ export default function App() {
                 <div
                   className="mono"
                   style={{
-                    fontSize: "0.75rem",
-                    color: "var(--muted)",
+                    fontSize: "0.77rem",
+                    color: "#cbd5e1",
                     marginBottom: 10,
                   }}
                 >
-                  ETag: {simResult.etag || "—"} · Cache-Control:{" "}
-                  {simResult.cacheControl || "—"} · Age: {simResult.age}s
+                  <span className="hl-cyan">ETag:</span> {simResult.etag || "—"}{" "}
+                  · <span className="hl-violet">Cache-Control:</span>{" "}
+                  {simResult.cacheControl || "—"} ·{" "}
+                  <span className="hl-emerald">Age:</span> {simResult.age}s
                   {simResult.warning ? ` · Warning: ${simResult.warning}` : ""}
                 </div>
 
@@ -818,7 +991,7 @@ export default function App() {
                       srcDoc={simResult.bodyPreview}
                       style={{
                         width: "100%",
-                        height: 170,
+                        height: 175,
                         border: "1px solid var(--border)",
                         borderRadius: 10,
                         background: "#0f172a",
@@ -836,58 +1009,56 @@ export default function App() {
           <section className="panel">
             <div className="panel-header">
               <h2 className="panel-title">
-                <ShieldAlert size={18} /> Chaos Studio & Origin Content
+                <span className="title-icon-box">
+                  <ShieldAlert size={17} />
+                </span>
+                Chaos Studio & Origin Content
               </h2>
             </div>
 
-            <div
-              className="node-card"
-              style={{
-                marginBottom: 16,
-                borderColor: isOriginDown
-                  ? "rgba(239, 68, 68, 0.55)"
-                  : "var(--border)",
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  gap: 12,
-                }}
-              >
+            <div className={`origin-vault-banner ${isOriginDown ? "outage" : ""}`}>
+              <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+                <img
+                  src="/images/origin-vault.jpg"
+                  alt="Origin Data Vault"
+                  className="vault-thumb"
+                />
                 <div>
-                  <strong style={{ fontFamily: "var(--font-display)" }}>
-                    Origin Fault & Latency Injection
+                  <strong
+                    style={{
+                      fontFamily: "var(--font-display)",
+                      fontSize: "1rem",
+                      color: "#ffffff",
+                    }}
+                  >
+                    Origin Vault & Fault Injection
                   </strong>
-                  <div style={{ fontSize: "0.8rem", color: "var(--muted)" }}>
-                    Demonstrate Stale-If-Error & Edge Latency speedups live
+                  <div style={{ fontSize: "0.8rem", color: "#e2e8f0" }}>
+                    Test <span className="hl-gold">Stale-If-Error</span> &{" "}
+                    <span className="hl-cyan">Edge Latency</span> speedups live
                   </div>
                 </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <select
-                    className="select"
-                    value={originStats?.simulated_delay_ms ?? 0}
-                    onChange={(e) =>
-                      handleSetOriginDelay(Number(e.target.value))
-                    }
-                  >
-                    <option value={0}>Origin Delay: 0ms</option>
-                    <option value={400}>Origin Delay: 400ms</option>
-                    <option value={1200}>Origin Delay: 1200ms</option>
-                  </select>
-                  <button
-                    className={isOriginDown ? "btn btn-warn" : "btn btn-danger"}
-                    disabled={busy}
-                    onClick={handleToggleOriginOutage}
-                  >
-                    {isOriginDown
-                      ? "Restore Origin Online"
-                      : "Simulate Origin Outage (503)"}
-                  </button>
-                </div>
+              </div>
+
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <select
+                  className="select"
+                  value={originStats?.simulated_delay_ms ?? 0}
+                  onChange={(e) => handleSetOriginDelay(Number(e.target.value))}
+                >
+                  <option value={0}>Origin Delay: 0ms</option>
+                  <option value={400}>Origin Delay: 400ms</option>
+                  <option value={1200}>Origin Delay: 1200ms</option>
+                </select>
+                <button
+                  className={isOriginDown ? "btn btn-emerald" : "btn btn-danger"}
+                  disabled={busy}
+                  onClick={handleToggleOriginOutage}
+                >
+                  {isOriginDown
+                    ? "Restore Origin Online"
+                    : "Simulate Origin Outage (503)"}
+                </button>
               </div>
             </div>
 
@@ -952,7 +1123,10 @@ export default function App() {
         <section className="panel">
           <div className="panel-header">
             <h2 className="panel-title">
-              <HardDrive size={18} /> Edge SQLite Cache Inspector
+              <span className="title-icon-box">
+                <HardDrive size={17} />
+              </span>
+              Edge SQLite Cache Inspector
             </h2>
             <div className="tabs">
               {edgeCaches.map((ec) => (
@@ -986,15 +1160,17 @@ export default function App() {
               <tbody>
                 {!activeEdgeCache || activeEdgeCache.entries.length === 0 ? (
                   <tr>
-                    <td colSpan={8} style={{ color: "var(--muted)" }}>
-                      No entries cached on {selectedEdgeTab} yet. Fetch an asset
-                      above to populate its persistent SQLite cache.
+                    <td colSpan={8} style={{ color: "#cbd5e1" }}>
+                      No entries cached on{" "}
+                      <span className="hl-cyan">{selectedEdgeTab}</span> yet.
+                      Fetch an asset above to populate its persistent SQLite
+                      cache.
                     </td>
                   </tr>
                 ) : (
                   activeEdgeCache.entries.map((entry) => (
                     <tr key={entry.file_path}>
-                      <td className="mono">{entry.file_path}</td>
+                      <td className="mono hl-cyan">{entry.file_path}</td>
                       <td>
                         <span
                           className={statusBadgeClass(
@@ -1012,19 +1188,19 @@ export default function App() {
                               : "EXPIRED"}
                         </span>
                       </td>
-                      <td>{entry.ttl_remaining_sec}s</td>
+                      <td className="hl-gold">{entry.ttl_remaining_sec}s</td>
                       <td>{formatBytes(entry.size_bytes)}</td>
-                      <td>{entry.hit_count}</td>
-                      <td className="mono" style={{ fontSize: "0.75rem" }}>
+                      <td className="hl-emerald">{entry.hit_count}</td>
+                      <td className="mono" style={{ fontSize: "0.77rem" }}>
                         {entry.cache_control}
                       </td>
-                      <td className="mono" style={{ fontSize: "0.75rem" }}>
+                      <td className="mono" style={{ fontSize: "0.77rem" }}>
                         {entry.etag ? `${entry.etag.slice(0, 14)}...` : "—"}
                       </td>
                       <td>
                         <button
-                          className="btn"
-                          style={{ padding: "4px 9px", fontSize: "0.75rem" }}
+                          className="btn btn-warn"
+                          style={{ padding: "5px 10px", fontSize: "0.76rem" }}
                           onClick={() =>
                             handlePurge({ file_path: entry.file_path })
                           }
@@ -1044,10 +1220,13 @@ export default function App() {
         <section className="panel">
           <div className="panel-header">
             <h2 className="panel-title">
-              <Database size={18} /> Gateway Request Audit Stream (SQLite)
+              <span className="title-icon-box">
+                <Database size={17} />
+              </span>
+              Gateway Request Audit Stream (SQLite)
             </h2>
             <button
-              className="btn"
+              className="btn btn-danger"
               onClick={async () => {
                 await clearAnalytics(adminKey);
                 showToast("Gateway audit log cleared");
@@ -1076,10 +1255,10 @@ export default function App() {
               <tbody>
                 {recentRequests.length === 0 ? (
                   <tr>
-                    <td colSpan={9} style={{ color: "var(--muted)" }}>
+                    <td colSpan={9} style={{ color: "#cbd5e1" }}>
                       No gateway requests recorded yet. Click{" "}
-                      <strong>Live Flow Tour</strong> in the header to watch it
-                      in action.
+                      <span className="hl-emerald">Live Flow Tour</span> in the
+                      header to watch it in action.
                     </td>
                   </tr>
                 ) : (
@@ -1089,9 +1268,9 @@ export default function App() {
                         {new Date(req.timestamp * 1000).toLocaleTimeString()}
                       </td>
                       <td className="mono">{req.method}</td>
-                      <td className="mono">{req.file_path}</td>
+                      <td className="mono hl-cyan">{req.file_path}</td>
                       <td>{req.client_region}</td>
-                      <td className="mono">{req.edge_id}</td>
+                      <td className="mono hl-violet">{req.edge_id}</td>
                       <td>
                         <span className={statusBadgeClass(req.cache_status)}>
                           {req.cache_status}
@@ -1100,12 +1279,12 @@ export default function App() {
                       <td>{req.status_code}</td>
                       <td>
                         {req.origin_contacted ? (
-                          <span style={{ color: "#c4b5fd" }}>Yes (Origin)</span>
+                          <span className="hl-violet">Yes (Origin)</span>
                         ) : (
-                          <span style={{ color: "#4ade80" }}>No (Edge)</span>
+                          <span className="hl-emerald">No (Edge)</span>
                         )}
                       </td>
-                      <td className="mono">{req.latency_ms} ms</td>
+                      <td className="mono hl-gold">{req.latency_ms} ms</td>
                     </tr>
                   ))
                 )}
