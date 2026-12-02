@@ -155,64 +155,33 @@ body {
   padding: 22px 24px 36px;
 }
 
-/* Consistent High-Contrast Highlighted Text Pills */
+/* Consistent Typography — Color Changes Only Where Semantically Needed */
 .hl-cyan,
 .hl-emerald,
 .hl-violet,
 .hl-gold {
-  display: inline-block;
-  padding: 1px 7px;
-  border-radius: 6px;
   font-weight: 600;
-  line-height: 1.45;
+  color: var(--text);
 }
 
-.hl-cyan {
-  color: #1e40af;
-  background: rgba(37, 99, 235, 0.11);
-  border: 1px solid rgba(37, 99, 235, 0.28);
+.txt-success {
+  color: var(--emerald);
+  font-weight: 600;
 }
 
-.hl-emerald {
-  color: #065f46;
-  background: rgba(5, 150, 105, 0.12);
-  border: 1px solid rgba(5, 150, 105, 0.28);
+.txt-accent {
+  color: var(--primary);
+  font-weight: 600;
 }
 
-.hl-violet {
-  color: #4338ca;
-  background: rgba(79, 70, 229, 0.11);
-  border: 1px solid rgba(79, 70, 229, 0.28);
+.txt-warn {
+  color: var(--amber);
+  font-weight: 600;
 }
 
-.hl-gold {
-  color: #92400e;
-  background: rgba(217, 119, 6, 0.13);
-  border: 1px solid rgba(217, 119, 6, 0.3);
-}
-
-[data-theme="dark"] .hl-cyan {
-  color: #e0f2fe;
-  background: rgba(56, 189, 248, 0.18);
-  border: 1px solid rgba(56, 189, 248, 0.38);
-}
-
-[data-theme="dark"] .hl-emerald {
-  color: #d1fae5;
-  background: rgba(16, 185, 129, 0.18);
-  border: 1px solid rgba(52, 211, 153, 0.38);
-}
-
-[data-theme="dark"] .hl-violet {
-  color: #e0e7ff;
-  background: rgba(99, 102, 241, 0.24);
-  border: 1px solid rgba(129, 140, 248, 0.45);
-}
-
-[data-theme="dark"] .hl-gold {
-  color: #fef3c7;
-  background: rgba(245, 158, 11, 0.2);
-  border: 1px solid rgba(251, 191, 36, 0.42);
+.txt-danger {
+  color: var(--crimson);
+  font-weight: 600;
 }
 
 /* Video Background Layer */
@@ -1602,4 +1571,62 @@ tr.row-highlighted td {
   color: var(--text);
   font-size: 0.85rem;
   animation: slideFadeIn 0.25s ease-out;
+}
+
+/* Scroll Reveal Smooth Entrance Animations */
+.scroll-reveal {
+  opacity: 0;
+  transform: translateY(24px) scale(0.985);
+  transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.scroll-reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+/* Interactive Mouse Cursor Spotlight Glow on Panels & Cards */
+.panel::before,
+.kpi-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    420px circle at var(--mx, 50%) var(--my, 50%),
+    var(--primary-soft),
+    transparent 60%
+  );
+  opacity: 0;
+  transition: opacity 0.28s ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.panel:hover::before,
+.kpi-card:hover::before {
+  opacity: 1;
+}
+
+.panel > *,
+.kpi-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Guided Offline Recovery Card */
+.offline-guide-card {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  margin-bottom: 18px;
+  background: var(--crimson-soft);
+  border: 1px solid var(--crimson);
+  color: var(--text);
 }

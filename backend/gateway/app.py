@@ -57,25 +57,47 @@ def create_gateway_app(
         for edge in cfg.edges
     }
 
-    def _client_for_edge(edge_id: str) -> httpx.AsyncClient:
-        kwargs: dict[str, Any] = {
-            "timeout": httpx.Timeout(cfg.request_timeout_seconds, connect=1.5)
-        }
-        if edge_transports and edge_id in edge_transports:
-            kwargs["transport"] = edge_transports[edge_id]
-        return httpx.AsyncClient(**kwargs)
+    shared_tcp_client: httpx.AsyncClient | None = None
 
-    def _client_for_origin() -> httpx.AsyncClient:
-        kwargs: dict[str, Any] = {"timeout": cfg.request_timeout_seconds}
+    def _get_shared_tcp_client() -> httpx.AsyncClient:
+        nonlocal shared_tcp_client
+        if shared_tcp_client is None or shared_tcp_client.is_closed:
+            shared_tcp_client = httpx.AsyncClient(
+                timeout=httpx.Timeout(cfg.request_timeout_seconds, connect=2.5),
+                verify=False,
+                limits=httpx.Limits(max_connections=120, max_keepalive_connections=40),
+            )
+        return shared_tcp_client
+
+    @contextlib.asynccontextmanager
+    async def _use_edge_client(edge_id: str) -> AsyncIterator[httpx.AsyncClient]:
+        if edge_transports and edge_id in edge_transports:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(cfg.request_timeout_seconds, connect=2.5),
+                transport=edge_transports[edge_id],
+                verify=False,
+            ) as client:
+                yield client
+        else:
+            yield _get_shared_tcp_client()
+
+    @contextlib.asynccontextmanager
+    async def _use_origin_client() -> AsyncIterator[httpx.AsyncClient]:
         if origin_transport is not None:
-            kwargs["transport"] = origin_transport
-        return httpx.AsyncClient(**kwargs)
+            async with httpx.AsyncClient(
+                timeout=cfg.request_timeout_seconds,
+                transport=origin_transport,
+                verify=False,
+            ) as client:
+                yield client
+        else:
+            yield _get_shared_tcp_client()
 
     async def _probe_single_edge(edge: dict[str, str]) -> dict[str, Any]:
         state = edge_states[edge["id"]]
         now = time.time()
         try:
-            async with _client_for_edge(edge["id"]) as client:
+            async with _use_edge_client(edge["id"]) as client:
                 resp = await client.get(f"{edge['url']}/health")
             state["last_checked_at"] = now
             if resp.status_code == 200:
@@ -155,6 +177,8 @@ def create_gateway_app(
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            if shared_tcp_client is not None and not shared_tcp_client.is_closed:
+                await shared_tcp_client.aclose()
 
     app = FastAPI(
         title="EdgeFlow CDN Gateway",
@@ -215,7 +239,7 @@ def create_gateway_app(
         edge_results = await _probe_all_edges()
         origin_status = {"status": "unavailable", "details": None}
         try:
-            async with _client_for_origin() as client:
+            async with _use_origin_client() as client:
                 resp = await client.get(f"{cfg.origin_url}/health")
                 if resp.status_code == 200:
                     origin_status = {"status": "healthy", "details": resp.json()}
@@ -248,7 +272,7 @@ def create_gateway_app(
     async def inspect_all_edge_caches() -> dict[str, Any]:
         async def _fetch_cache(edge: dict[str, str]) -> dict[str, Any]:
             try:
-                async with _client_for_edge(edge["id"]) as client:
+                async with _use_edge_client(edge["id"]) as client:
                     resp = await client.get(f"{edge['url']}/api/edge/cache")
                     if resp.status_code == 200:
                         return {"reachable": True, **resp.json()}
@@ -298,7 +322,7 @@ def create_gateway_app(
         for candidate in candidates:
             attempts += 1
             try:
-                async with _client_for_edge(candidate["id"]) as client:
+                async with _use_edge_client(candidate["id"]) as client:
                     resp = await client.request(
                         method=request.method,
                         url=f"{candidate['url']}/files/{file_path}",
@@ -370,7 +394,7 @@ def create_gateway_app(
     async def _fan_out_purge(payload: GatewayPurgePayload) -> dict[str, Any]:
         async def _purge_edge(edge: dict[str, str]) -> tuple[str, dict[str, Any]]:
             try:
-                async with _client_for_edge(edge["id"]) as client:
+                async with _use_edge_client(edge["id"]) as client:
                     resp = await client.post(
                         f"{edge['url']}/api/edge/purge",
                         json=payload.model_dump(),
@@ -431,6 +455,76 @@ def create_gateway_app(
     @app.get("/api/analytics/purges")
     async def analytics_purges(limit: int = Query(default=20, ge=1, le=100)) -> dict[str, Any]:
         return {"purges": db.get_recent_purges(limit=limit)}
+
+    @app.get("/api/database/inspect")
+    async def inspect_databases() -> dict[str, Any]:
+        async def _edge_db(edge: dict[str, str]) -> dict[str, Any]:
+            try:
+                async with _use_edge_client(edge["id"]) as client:
+                    resp = await client.get(f"{edge['url']}/api/edge/db")
+                    if resp.status_code == 200:
+                        return {"reachable": True, **resp.json()}
+            except httpx.RequestError:
+                pass
+            return {
+                "service": edge["id"],
+                "region": edge["region"],
+                "reachable": False,
+                "db_path": "",
+                "size_bytes": 0,
+                "tables": [],
+            }
+
+        async def _origin_db() -> dict[str, Any]:
+            try:
+                async with _use_origin_client() as client:
+                    resp = await client.get(f"{cfg.origin_url}/api/origin/db")
+                    if resp.status_code == 200:
+                        return {"reachable": True, **resp.json()}
+            except httpx.RequestError:
+                pass
+            return {
+                "service": "origin",
+                "reachable": False,
+                "db_path": "",
+                "size_bytes": 0,
+                "tables": [],
+            }
+
+        origin_info, *edge_infos = await asyncio.gather(
+            _origin_db(),
+            *(_edge_db(e) for e in cfg.edges),
+        )
+        gateway_info = {
+            "service": "gateway",
+            "reachable": True,
+            **db.inspect_tables(),
+        }
+        return {"databases": [gateway_info, origin_info, *edge_infos]}
+
+    @app.post("/api/database/checkpoint")
+    async def checkpoint_all_databases(
+        x_admin_key: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin_key(x_admin_key, cfg.admin_key)
+        db.checkpoint()
+
+        async def _cp_origin() -> None:
+            try:
+                async with _use_origin_client() as client:
+                    await client.post(f"{cfg.origin_url}/api/origin/db/checkpoint")
+            except httpx.RequestError:
+                pass
+
+        async def _cp_edge(edge: dict[str, str]) -> None:
+            try:
+                async with _use_edge_client(edge["id"]) as client:
+                    await client.post(f"{edge['url']}/api/edge/db/checkpoint")
+            except httpx.RequestError:
+                pass
+
+        await asyncio.gather(_cp_origin(), *(_cp_edge(e) for e in cfg.edges))
+        return await inspect_databases()
 
     return app
 

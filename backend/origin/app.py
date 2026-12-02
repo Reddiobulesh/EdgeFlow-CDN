@@ -173,6 +173,15 @@ def create_origin_app(settings: OriginSettings | None = None) -> FastAPI:
         _sync_storage_with_db(cfg.storage_dir, db, cfg.default_cache_control)
         return {"assets": db.list_assets()}
 
+    @app.get("/api/origin/db")
+    async def inspect_origin_db() -> dict[str, Any]:
+        return {"service": "origin", **db.inspect_tables()}
+
+    @app.post("/api/origin/db/checkpoint")
+    async def checkpoint_origin_db() -> dict[str, Any]:
+        db.checkpoint()
+        return {"service": "origin", "status": "checkpointed", **db.inspect_tables()}
+
     @app.put("/api/origin/assets/{file_path:path}")
     async def put_asset(
         file_path: str,

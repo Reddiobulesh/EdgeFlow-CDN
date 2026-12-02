@@ -1,7 +1,9 @@
 export const GATEWAY_URL =
-  import.meta.env.VITE_GATEWAY_URL || "http://127.0.0.1:8000";
+  import.meta.env.VITE_GATEWAY_URL ||
+  (import.meta.env.DEV ? "/gw" : "http://127.0.0.1:8000");
 export const ORIGIN_URL =
-  import.meta.env.VITE_ORIGIN_URL || "http://127.0.0.1:8001";
+  import.meta.env.VITE_ORIGIN_URL ||
+  (import.meta.env.DEV ? "/orig" : "http://127.0.0.1:8001");
 
 export interface EdgeHealthItem {
   edge_id: string;
@@ -377,4 +379,38 @@ export async function fetchOriginAssetText(filePath: string): Promise<string> {
     throw new Error(`${resp.status} ${resp.statusText}`);
   }
   return await resp.text();
+}
+
+export interface SQLiteTableInfo {
+  name: string;
+  row_count: number;
+}
+
+export interface SQLiteDatabaseInfo {
+  service: string;
+  region?: string;
+  reachable: boolean;
+  db_path: string;
+  size_bytes: number;
+  tables: SQLiteTableInfo[];
+}
+
+export async function getDatabaseInspector(): Promise<{
+  databases: SQLiteDatabaseInfo[];
+}> {
+  return fetchJson<{ databases: SQLiteDatabaseInfo[] }>(
+    `${GATEWAY_URL}/api/database/inspect`
+  );
+}
+
+export async function checkpointDatabases(adminKey: string): Promise<{
+  databases: SQLiteDatabaseInfo[];
+}> {
+  return fetchJson<{ databases: SQLiteDatabaseInfo[] }>(
+    `${GATEWAY_URL}/api/database/checkpoint`,
+    {
+      method: "POST",
+      headers: { "X-Admin-Key": adminKey },
+    }
+  );
 }

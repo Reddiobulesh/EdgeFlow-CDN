@@ -39,17 +39,19 @@ import {
   ClusterHealth,
   EdgeCacheSnapshot,
   FetchSimulationResult,
-  GATEWAY_URL,
   OriginAsset,
   OriginVsEdgeBenchmark,
   PurgeLogItem,
   RequestLogItem,
+  SQLiteDatabaseInfo,
   benchmarkOriginVsEdge,
+  checkpointDatabases,
   clearAnalytics,
   deleteOriginAsset,
   fetchOriginAssetText,
   getAnalyticsSummary,
   getClusterHealth,
+  getDatabaseInspector,
   getEdgeCaches,
   getOriginAssets,
   getOriginStats,
@@ -66,6 +68,7 @@ import {
   LatencyTimelineChart,
 } from "./components/AnalyticsCharts";
 import { ParticleField } from "./components/ParticleField";
+import { ScrollReveal } from "./components/ScrollReveal";
 import { PacketPulse, TopologyCanvas } from "./components/TopologyCanvas";
 
 type PageId = "overview" | "lab" | "caches" | "origin" | "analytics";
@@ -214,6 +217,7 @@ export default function App() {
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
   const [recentRequests, setRecentRequests] = useState<RequestLogItem[]>([]);
   const [recentPurges, setRecentPurges] = useState<PurgeLogItem[]>([]);
+  const [databases, setDatabases] = useState<SQLiteDatabaseInfo[]>([]);
 
   // Request Lab state
   const [simPath, setSimPath] = useState("images/logo.svg");
@@ -284,15 +288,17 @@ export default function App() {
 
   const refreshAll = useCallback(async () => {
     try {
-      const [h, caches, assets, stats, sum, reqs, purges] = await Promise.all([
-        getClusterHealth(),
-        getEdgeCaches(),
-        getOriginAssets().catch(() => ({ assets: [] })),
-        getOriginStats().catch(() => null),
-        getAnalyticsSummary(),
-        getRecentRequests(60),
-        getRecentPurges(15),
-      ]);
+      const [h, caches, assets, stats, sum, reqs, purges, dbs] =
+        await Promise.all([
+          getClusterHealth(),
+          getEdgeCaches(),
+          getOriginAssets().catch(() => ({ assets: [] })),
+          getOriginStats().catch(() => null),
+          getAnalyticsSummary(),
+          getRecentRequests(60),
+          getRecentPurges(15),
+          getDatabaseInspector().catch(() => ({ databases: [] })),
+        ]);
       setHealth(h);
       setEdgeCaches(caches.edges);
       setOriginAssets(assets.assets);
@@ -300,6 +306,7 @@ export default function App() {
       setSummary(sum);
       setRecentRequests(reqs.requests);
       setRecentPurges(purges.purges);
+      setDatabases(dbs.databases);
       setLastSyncedAt(new Date().toLocaleTimeString());
       setErrorMsg(null);
     } catch (err) {
@@ -678,6 +685,23 @@ export default function App() {
     setLogFilter(status || "ALL");
   };
 
+  const handleCheckpointAllDbs = async () => {
+    setBusy(true);
+    try {
+      const res = await checkpointDatabases(adminKey);
+      setDatabases(res.databases);
+      showToast(
+        "Flushed all SQLite WAL buffers to .db files — ready in external SQLite viewer!"
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Database checkpoint failed"
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const activeEdgeCache = edgeCaches.find((e) => e.edge_id === selectedEdgeTab);
   const filteredEdgeEntries = (activeEdgeCache?.entries || [])
     .filter((e) =>
@@ -752,10 +776,19 @@ export default function App() {
     simRegion !== "auto" ? `-H "X-Client-Region: ${simRegion}"` : "",
     simIfNoneMatch ? `-H "If-None-Match: ${simIfNoneMatch}"` : "",
     simRange ? `-H "Range: ${simRange}"` : "",
-    `${GATEWAY_URL}/files/${simPath.replace(/^\/+/, "")}`,
+    `http://127.0.0.1:8000/files/${simPath.replace(/^\/+/, "")}`,
   ]
     .filter(Boolean)
     .join(" ");
+
+  const handleSpotlightMove = (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement;
+    const card = target.closest(".panel, .kpi-card") as HTMLElement | null;
+    if (!card) return;
+    const rect = card.getBoundingClientRect();
+    card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+    card.style.setProperty("--my", `${e.clientY - rect.top}px`);
+  };
 
   const pageIcon = (id: PageId) => {
     if (id === "overview") return <Globe size={15} />;
@@ -865,8 +898,21 @@ export default function App() {
         </div>
       </header>
 
-      <div className="app-shell">
-        {errorMsg && <div className="banner-error">{errorMsg}</div>}
+      <div className="app-shell" onMouseMove={handleSpotlightMove}>
+        {errorMsg && (
+          <div className="offline-guide-card">
+            <div>
+              <strong>Backend Cluster Offline or Unreachable</strong>
+              <div style={{ fontSize: "0.82rem", color: "var(--text-soft)" }}>
+                {errorMsg} — Start all 5 servers with:{" "}
+                <code className="mono">.\.venv\Scripts\python.exe -m backend.runner</code>
+              </div>
+            </div>
+            <button className="btn btn-primary" onClick={refreshAll}>
+              <RefreshCw size={14} /> Retry Connection
+            </button>
+          </div>
+        )}
 
         {/* PAGE 1: OVERVIEW & LIVE TOPOLOGY */}
         {activePage === "overview" && (
@@ -996,7 +1042,8 @@ export default function App() {
             </div>
 
             {/* KPI Cards */}
-            <section className="kpi-grid">
+            <ScrollReveal delayMs={60}>
+              <section className="kpi-grid">
               <div className="kpi-card">
                 <div>
                   <div className="kpi-label">Total Gateway Requests</div>
@@ -1081,8 +1128,10 @@ export default function App() {
                 <Flame size={30} color="var(--indigo)" />
               </div>
             </section>
+            </ScrollReveal>
 
             {/* Executive Business Impact Strip */}
+            <ScrollReveal delayMs={120}>
             <section className="exec-kpi-strip">
               <div className="exec-pill-card">
                 <span className="kpi-label">Bandwidth Saved at Origin</span>
@@ -1159,8 +1208,10 @@ export default function App() {
                 </span>
               </div>
             </section>
+            </ScrollReveal>
 
             {/* Executive Shield & Live Outcome Mix */}
+            <ScrollReveal delayMs={160}>
             <section className="exec-showcase">
               <div className="exec-banner-card">
                 <img
@@ -1266,8 +1317,10 @@ export default function App() {
                 </div>
               </div>
             </section>
+            </ScrollReveal>
 
             {/* Live Network Topology & Packet Flow (Preserved) */}
+            <ScrollReveal delayMs={200}>
             <section className="panel">
               <div className="panel-header">
                 <h2 className="panel-title">
@@ -1447,6 +1500,7 @@ export default function App() {
                 })}
               </div>
             </section>
+            </ScrollReveal>
           </div>
         )}
 
@@ -2146,6 +2200,7 @@ export default function App() {
             </section>
 
             {/* Live Purge Audit History */}
+            <ScrollReveal delayMs={80}>
             <section className="panel">
               <div className="panel-header">
                 <h2 className="panel-title">
@@ -2230,6 +2285,7 @@ export default function App() {
                 </table>
               </div>
             </section>
+            </ScrollReveal>
           </div>
         )}
 
@@ -2452,6 +2508,7 @@ export default function App() {
             </section>
 
             {/* Authoritative Origin Asset Table */}
+            <ScrollReveal delayMs={80}>
             <section className="panel">
               <div className="panel-header">
                 <h2 className="panel-title">
@@ -2597,12 +2654,14 @@ export default function App() {
                 </table>
               </div>
             </section>
+            </ScrollReveal>
           </div>
         )}
 
         {/* PAGE 5: LIVE ANALYTICS, INTERACTIVE CIRCLE PIE CHART & GRAPHS */}
         {activePage === "analytics" && (
           <div className="page-stage">
+            <ScrollReveal delayMs={40}>
             <div className="grid-2">
               {/* Interactive Clickable Circle Formation Pie Chart */}
               <section className="panel">
@@ -2637,7 +2696,9 @@ export default function App() {
                 <LatencyTimelineChart requests={recentRequests} />
               </section>
             </div>
+            </ScrollReveal>
 
+            <ScrollReveal delayMs={100}>
             <div className="grid-2">
               <section className="panel">
                 <div className="panel-header">
@@ -2740,7 +2801,110 @@ export default function App() {
                 </div>
               </section>
             </div>
+            </ScrollReveal>
 
+            {/* Connected SQLite Databases Inspector */}
+            <ScrollReveal delayMs={140}>
+            <section className="panel">
+              <div className="panel-header">
+                <h2 className="panel-title">
+                  <span className="title-icon-box">
+                    <Database size={17} />
+                  </span>
+                  Connected SQLite Databases (Live Storage)
+                </h2>
+                <button
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={handleCheckpointAllDbs}
+                >
+                  <RefreshCw size={14} /> Flush WAL to .db Files
+                </button>
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Service</th>
+                      <th>Status</th>
+                      <th>SQLite File Path</th>
+                      <th>Size</th>
+                      <th>Tables & Row Counts</th>
+                      <th>Copy Path</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {databases.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} style={{ color: "var(--text-soft)" }}>
+                          Start the backend stack to inspect live SQLite files.
+                        </td>
+                      </tr>
+                    ) : (
+                      databases.map((db) => (
+                        <tr key={db.service}>
+                          <td className="mono">
+                            <strong>{db.service}</strong>
+                            {db.region ? ` (${db.region})` : ""}
+                          </td>
+                          <td>
+                            <span
+                              className={
+                                db.reachable
+                                  ? "badge badge-green"
+                                  : "badge badge-red"
+                              }
+                            >
+                              {db.reachable ? "CONNECTED" : "OFFLINE"}
+                            </span>
+                          </td>
+                          <td className="mono" style={{ fontSize: "0.78rem" }}>
+                            {db.db_path || "—"}
+                          </td>
+                          <td>{formatBytes(db.size_bytes)}</td>
+                          <td>
+                            <div
+                              style={{
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: 6,
+                              }}
+                            >
+                              {db.tables.map((t) => (
+                                <span key={t.name} className="badge badge-blue">
+                                  {t.name}: {t.row_count}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td>
+                            {db.db_path && (
+                              <button
+                                className="btn"
+                                style={{
+                                  padding: "4px 9px",
+                                  fontSize: "0.74rem",
+                                }}
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(db.db_path);
+                                  showToast(`Copied ${db.db_path}`);
+                                }}
+                              >
+                                <Copy size={12} /> Copy
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            </ScrollReveal>
+
+            <ScrollReveal delayMs={180}>
             <section className="panel">
               <div className="panel-header">
                 <h2 className="panel-title">
@@ -2863,9 +3027,11 @@ export default function App() {
                           <td>{req.status_code}</td>
                           <td>
                             {req.origin_contacted ? (
-                              <span className="hl-violet">Yes (Origin)</span>
+                              <span style={{ color: "var(--text-soft)" }}>
+                                Yes (Origin)
+                              </span>
                             ) : (
-                              <span className="hl-emerald">No (Edge)</span>
+                              <span className="txt-success">No (Edge)</span>
                             )}
                           </td>
                           <td className="mono hl-gold">{req.latency_ms} ms</td>
@@ -2876,6 +3042,7 @@ export default function App() {
                 </table>
               </div>
             </section>
+            </ScrollReveal>
           </div>
         )}
       </div>

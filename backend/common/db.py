@@ -24,10 +24,38 @@ class _BaseSQLiteStore:
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL;")
             self._conn.execute("PRAGMA synchronous=NORMAL;")
+            self._conn.execute("PRAGMA wal_autocheckpoint=1;")
             self._conn.execute("PRAGMA busy_timeout=5000;")
+
+    def checkpoint(self) -> None:
+        """Flush WAL journal changes into the main .db file for external SQLite viewers."""
+        with self._lock:
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            self._conn.commit()
+
+    def inspect_tables(self) -> dict[str, Any]:
+        """Return database file metadata, table names, and row counts."""
+        with self._lock:
+            table_rows = self._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC"
+            ).fetchall()
+            tables: list[dict[str, Any]] = []
+            for row in table_rows:
+                table_name = str(row["name"])
+                cnt_row = self._conn.execute(
+                    f'SELECT COUNT(*) AS c FROM "{table_name}"'
+                ).fetchone()
+                tables.append({"name": table_name, "row_count": int(cnt_row["c"])})
+        size_bytes = self.db_path.stat().st_size if self.db_path.exists() else 0
+        return {
+            "db_path": str(self.db_path),
+            "size_bytes": size_bytes,
+            "tables": tables,
+        }
 
     def close(self) -> None:
         with self._lock:
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
             self._conn.close()
 
 

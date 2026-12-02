@@ -239,11 +239,26 @@ def create_edge_app(
         "origin_errors": 0,
     }
 
-    def _new_origin_client() -> httpx.AsyncClient:
-        kwargs: dict[str, Any] = {"timeout": cfg.origin_timeout_seconds}
+    shared_origin_client: httpx.AsyncClient | None = None
+
+    def _get_origin_client() -> tuple[httpx.AsyncClient, bool]:
+        nonlocal shared_origin_client
         if origin_transport is not None:
-            kwargs["transport"] = origin_transport
-        return httpx.AsyncClient(**kwargs)
+            return (
+                httpx.AsyncClient(
+                    timeout=cfg.origin_timeout_seconds,
+                    transport=origin_transport,
+                    verify=False,
+                ),
+                True,
+            )
+        if shared_origin_client is None or shared_origin_client.is_closed:
+            shared_origin_client = httpx.AsyncClient(
+                timeout=cfg.origin_timeout_seconds,
+                verify=False,
+                limits=httpx.Limits(max_connections=64, max_keepalive_connections=20),
+            )
+        return shared_origin_client, False
 
     @app.get("/")
     async def root() -> dict[str, Any]:
@@ -291,6 +306,19 @@ def create_edge_app(
             "max_cache_items": cfg.max_cache_items,
             "metrics": dict(app.state.metrics),
             "entries": entries,
+        }
+
+    @app.get("/api/edge/db")
+    async def inspect_edge_db() -> dict[str, Any]:
+        return {"service": cfg.edge_id, "region": cfg.region, **db.inspect_tables()}
+
+    @app.post("/api/edge/db/checkpoint")
+    async def checkpoint_edge_db() -> dict[str, Any]:
+        db.checkpoint()
+        return {
+            "service": cfg.edge_id,
+            "status": "checkpointed",
+            **db.inspect_tables(),
         }
 
     @app.api_route("/files/{file_path:path}", methods=["GET", "HEAD"])
@@ -387,8 +415,12 @@ def create_edge_app(
             origin_error_reason: str | None = None
 
             try:
-                async with _new_origin_client() as client:
+                client, should_close = _get_origin_client()
+                try:
                     origin_response = await client.get(origin_url, headers=origin_headers)
+                finally:
+                    if should_close:
+                        await client.aclose()
             except httpx.RequestError as exc:
                 origin_error_reason = f"{type(exc).__name__}"
 

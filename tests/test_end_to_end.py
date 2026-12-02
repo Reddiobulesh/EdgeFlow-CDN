@@ -138,6 +138,18 @@ def test_live_five_server_cdn_lifecycle():
         )
 
         gw_url = f"http://127.0.0.1:{p_gw}"
+        # Confirm Gateway sees all 3 edges healthy before starting test assertions
+        deadline = time.time() + 10.0
+        edges_health = None
+        while time.time() < deadline:
+            edges_health = httpx.get(f"{gw_url}/edges/health", timeout=15.0).json()
+            if all(e["status"] == "healthy" for e in edges_health["edges"]):
+                break
+            time.sleep(0.3)
+        assert edges_health and all(
+            e["status"] == "healthy" for e in edges_health["edges"]
+        ), edges_health
+
         r1 = httpx.get(
             f"{gw_url}/files/demo.txt",
             headers={"X-Client-Region": "us-east"},
