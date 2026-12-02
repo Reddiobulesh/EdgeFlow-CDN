@@ -326,3 +326,55 @@ export async function simulateClientFetch(
     bodyPreview: text.slice(0, 1400),
   };
 }
+
+export interface OriginVsEdgeBenchmark {
+  filePath: string;
+  originMs: number;
+  originStatus: number;
+  edgeMs: number;
+  edgeStatus: number;
+  edgeCacheStatus: string;
+  routedEdge: string;
+  speedupFactor: string;
+}
+
+export async function benchmarkOriginVsEdge(
+  filePath: string,
+  region: string
+): Promise<OriginVsEdgeBenchmark> {
+  const cleanPath = filePath.replace(/^\/+/, "");
+  const oStart = performance.now();
+  const oResp = await fetch(
+    `${ORIGIN_URL}/files/${encodeURI(cleanPath)}?_bench=${Date.now()}`,
+    { cache: "no-store" }
+  );
+  await oResp.text();
+  const originMs = Math.max(0.1, performance.now() - oStart);
+
+  const edgeRes = await simulateClientFetch(cleanPath, region, "GET");
+  const edgeMs = Math.max(0.1, edgeRes.latencyMs);
+  const speedup = (originMs / edgeMs).toFixed(1);
+
+  return {
+    filePath: cleanPath,
+    originMs: Number(originMs.toFixed(2)),
+    originStatus: oResp.status,
+    edgeMs: Number(edgeMs.toFixed(2)),
+    edgeStatus: edgeRes.status,
+    edgeCacheStatus: edgeRes.cacheStatus,
+    routedEdge: edgeRes.routedEdge,
+    speedupFactor: `${speedup}x`,
+  };
+}
+
+export async function fetchOriginAssetText(filePath: string): Promise<string> {
+  const cleanPath = filePath.replace(/^\/+/, "");
+  const resp = await fetch(
+    `${ORIGIN_URL}/files/${encodeURI(cleanPath)}?_view=${Date.now()}`,
+    { cache: "no-store" }
+  );
+  if (!resp.ok) {
+    throw new Error(`${resp.status} ${resp.statusText}`);
+  }
+  return await resp.text();
+}

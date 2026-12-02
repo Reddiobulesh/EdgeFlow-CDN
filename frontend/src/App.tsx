@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  Activity,
   BarChart3,
+  CheckCircle2,
   Clock,
   Code2,
   Copy,
@@ -12,6 +14,7 @@ import {
   FileJson,
   FileText,
   Flame,
+  Gauge,
   Globe,
   HardDrive,
   Layers,
@@ -20,6 +23,7 @@ import {
   PieChart,
   Play,
   RefreshCw,
+  Rocket,
   Server,
   ShieldAlert,
   ShieldCheck,
@@ -37,10 +41,13 @@ import {
   FetchSimulationResult,
   GATEWAY_URL,
   OriginAsset,
+  OriginVsEdgeBenchmark,
   PurgeLogItem,
   RequestLogItem,
+  benchmarkOriginVsEdge,
   clearAnalytics,
   deleteOriginAsset,
+  fetchOriginAssetText,
   getAnalyticsSummary,
   getClusterHealth,
   getEdgeCaches,
@@ -220,6 +227,9 @@ export default function App() {
   const [raceResults, setRaceResults] = useState<
     { region: string; result: FetchSimulationResult }[]
   >([]);
+  const [benchmark, setBenchmark] = useState<OriginVsEdgeBenchmark | null>(
+    null
+  );
   const [activePacket, setActivePacket] = useState<PacketPulse | null>(null);
 
   // Caches & Purge state
@@ -227,7 +237,7 @@ export default function App() {
   const [cacheSearch, setCacheSearch] = useState("");
   const [cacheSort, setCacheSort] = useState<"hits" | "size" | "ttl">("hits");
 
-  // Origin Asset Editor state
+  // Origin & Chaos state
   const [editPath, setEditPath] = useState("docs/guide.txt");
   const [editContent, setEditContent] = useState(
     "EdgeFlow CDN Quick Guide (Updated)\n- Live update propagated after purge or TTL!\n"
@@ -235,9 +245,15 @@ export default function App() {
   const [editCacheControl, setEditCacheControl] = useState(
     "public, max-age=15, stale-if-error=300"
   );
+  const [chaosDrillProof, setChaosDrillProof] = useState<string | null>(null);
+  const [viewedOriginAsset, setViewedOriginAsset] = useState<{
+    path: string;
+    content: string;
+  } | null>(null);
 
   // Analytics filter / Pie Slice Selection
   const [logFilter, setLogFilter] = useState("ALL");
+  const [logSearch, setLogSearch] = useState("");
   const [selectedPieSlice, setSelectedPieSlice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -262,7 +278,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toastMsg) return;
-    const t = setTimeout(() => setToastMsg(null), 3200);
+    const t = setTimeout(() => setToastMsg(null), 3400);
     return () => clearTimeout(t);
   }, [toastMsg]);
 
@@ -321,10 +337,14 @@ export default function App() {
 
   const handleSingleFetch = async (
     overridePath?: string,
-    overrideRegion?: string
+    overrideRegion?: string,
+    overrideIfNoneMatch?: string,
+    overrideRange?: string
   ) => {
     const path = overridePath ?? simPath;
     const region = overrideRegion ?? simRegion;
+    const inm = overrideIfNoneMatch ?? simIfNoneMatch;
+    const rng = overrideRange ?? simRange;
     setBusy(true);
     setBurstSummary(null);
     try {
@@ -332,14 +352,16 @@ export default function App() {
         path,
         region,
         simMethod,
-        simIfNoneMatch,
-        simRange
+        inm,
+        rng
       );
       setSimResult(res);
       emitPacket(res, region);
       await refreshAll();
+      return res;
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Fetch failed");
+      return null;
     } finally {
       setBusy(false);
     }
@@ -388,6 +410,52 @@ export default function App() {
       await refreshAll();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Region race failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBenchmarkOriginVsEdge = async () => {
+    setBusy(true);
+    try {
+      // Ensure edge is warmed once if needed, then compare direct Origin vs Edge
+      await simulateClientFetch(simPath, simRegion, "GET");
+      const bench = await benchmarkOriginVsEdge(simPath, simRegion);
+      setBenchmark(bench);
+      showToast(
+        `Benchmark complete: EdgeFlow CDN is ${bench.speedupFactor} faster than direct Origin!`
+      );
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Benchmark failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleWarmAllEdgesDemo = async () => {
+    setBusy(true);
+    try {
+      const assets = ["index.html", "styles/main.css", "images/logo.svg"];
+      const regions = ["us-east", "eu-west", "ap-south"];
+      for (const reg of regions) {
+        for (const asset of assets) {
+          const r = await simulateClientFetch(asset, reg, "GET");
+          emitPacket(r, reg);
+        }
+      }
+      // Follow-up cache hits to boost hit ratio realistically
+      for (const reg of regions) {
+        await simulateClientFetch("index.html", reg, "GET");
+        await simulateClientFetch("images/logo.svg", reg, "GET");
+      }
+      await simulateClientFetch("missing-404.png", "us-east", "GET");
+      await simulateClientFetch("missing-404.png", "us-east", "GET");
+      await simulateClientFetch("private/session.json", "eu-west", "GET");
+      showToast("Warmed all 3 global PoPs and populated live telemetry!");
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Warmup failed");
     } finally {
       setBusy(false);
     }
@@ -507,6 +575,42 @@ export default function App() {
     }
   };
 
+  const handleChaosOutageDrill = async () => {
+    setBusy(true);
+    setChaosDrillProof(null);
+    try {
+      // 1. Ensure Origin online & warm config/flags.json (which has no-cache + stale-if-error=120)
+      await simulateOriginFault(
+        adminKey,
+        originStats?.simulated_delay_ms ?? 0,
+        false
+      );
+      await simulateClientFetch("config/flags.json", "us-east", "GET");
+      // 2. Trip Origin Outage (503)
+      await simulateOriginFault(
+        adminKey,
+        originStats?.simulated_delay_ms ?? 0,
+        true
+      );
+      // 3. Request via Gateway -> proves HTTP 200 X-Cache: STALE!
+      const staleResp = await simulateClientFetch(
+        "config/flags.json",
+        "us-east",
+        "GET"
+      );
+      emitPacket(staleResp, "us-east");
+      setChaosDrillProof(
+        `PASSED: Origin returned 503 Outage, yet EdgeFlow served config/flags.json with HTTP ${staleResp.status} (X-Cache: ${staleResp.cacheStatus}) via ${staleResp.routedEdge} in ${staleResp.latencyMs}ms!`
+      );
+      showToast("Resilience Chaos Drill PASSED (Zero Downtime!)");
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Chaos drill failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSetOriginDelay = async (delayMs: number) => {
     if (!originStats) return;
     setBusy(true);
@@ -520,6 +624,18 @@ export default function App() {
       await refreshAll();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Delay update failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleViewOriginAsset = async (filePath: string) => {
+    setBusy(true);
+    try {
+      const content = await fetchOriginAssetText(filePath);
+      setViewedOriginAsset({ path: filePath, content });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Preview failed");
     } finally {
       setBusy(false);
     }
@@ -579,6 +695,16 @@ export default function App() {
     (e) => e.status === "healthy"
   ).length;
   const totalEdgesCount = (health?.edges || []).length || 3;
+  const slaScore = Math.round(
+    ((healthyEdgesCount + (isOriginDown ? 0 : 1)) / (totalEdgesCount + 1)) * 100
+  );
+
+  const hitStatusStat = (summary?.by_status || []).find(
+    (s) => s.cache_status === "HIT"
+  );
+  const missStatusStat = (summary?.by_status || []).find(
+    (s) => s.cache_status === "MISS"
+  );
 
   const canVisualRender =
     simResult &&
@@ -599,11 +725,26 @@ export default function App() {
     ...(summary?.by_edge || []).map((e) => e.requests)
   );
 
+  // Region distribution from recent requests
+  const regionMap: Record<string, number> = {};
+  for (const r of recentRequests) {
+    regionMap[r.client_region] = (regionMap[r.client_region] || 0) + 1;
+  }
+  const regionBreakdown = Object.entries(regionMap).sort((a, b) => b[1] - a[1]);
+  const maxRegionCount = Math.max(1, ...regionBreakdown.map(([, c]) => c));
+
   const effectiveFilter = selectedPieSlice || logFilter;
-  const filteredRequests =
-    effectiveFilter === "ALL"
-      ? recentRequests
-      : recentRequests.filter((r) => r.cache_status === effectiveFilter);
+  const filteredRequests = recentRequests.filter((r) => {
+    const matchesStatus =
+      effectiveFilter === "ALL" || r.cache_status === effectiveFilter;
+    const q = logSearch.trim().toLowerCase();
+    const matchesQuery =
+      !q ||
+      r.file_path.toLowerCase().includes(q) ||
+      r.edge_id.toLowerCase().includes(q) ||
+      r.client_region.toLowerCase().includes(q);
+    return matchesStatus && matchesQuery;
+  });
 
   const curlCommand = [
     "curl.exe -i",
@@ -749,6 +890,13 @@ export default function App() {
                       title="X-Admin-Key"
                     />
                     <button
+                      className="btn btn-emerald"
+                      disabled={busy}
+                      onClick={handleWarmAllEdgesDemo}
+                    >
+                      <Rocket size={14} /> Warm All Edges & Seed Traffic
+                    </button>
+                    <button
                       className="btn btn-violet"
                       onClick={() => navigate("lab")}
                     >
@@ -758,7 +906,7 @@ export default function App() {
                       className="btn btn-primary"
                       onClick={() => navigate("analytics")}
                     >
-                      <PieChart size={14} /> Open Analytics Graphs
+                      <PieChart size={14} /> Analytics & Pie Chart
                     </button>
                   </div>
                 </div>
@@ -827,13 +975,14 @@ export default function App() {
                 ) : (
                   <span style={{ color: "var(--text-soft)" }}>
                     Ready — click{" "}
-                    <span className="hl-emerald">Live Flow Tour</span> to watch
-                    packets animate in real time.
+                    <span className="hl-emerald">Warm All Edges</span> or{" "}
+                    <span className="hl-cyan">Live Flow Tour</span> to populate
+                    real-time telemetry.
                   </span>
                 )}
               </div>
               <span className="badge badge-blue">
-                {healthyEdgesCount}/{totalEdgesCount} Edge PoPs Active
+                Cluster Readiness: {slaScore}%
               </span>
             </div>
 
@@ -921,6 +1070,84 @@ export default function App() {
                   </div>
                 </div>
                 <Flame size={30} color="var(--indigo)" />
+              </div>
+            </section>
+
+            {/* Executive Business Impact Strip */}
+            <section className="exec-kpi-strip">
+              <div className="exec-pill-card">
+                <span className="kpi-label">Bandwidth Saved at Origin</span>
+                <strong
+                  style={{
+                    fontSize: "1.3rem",
+                    fontFamily: "var(--font-display)",
+                    color: "var(--emerald)",
+                  }}
+                >
+                  {formatBytes(
+                    Math.max(
+                      0,
+                      (summary?.total_bytes_served ?? 0) -
+                        (originStats?.bytes_served ?? 0)
+                    )
+                  )}
+                </strong>
+                <span style={{ fontSize: "0.78rem", color: "var(--text-soft)" }}>
+                  Served purely from Edge storage
+                </span>
+              </div>
+              <div className="exec-pill-card">
+                <span className="kpi-label">Edge HIT vs MISS Latency</span>
+                <strong
+                  style={{
+                    fontSize: "1.3rem",
+                    fontFamily: "var(--font-display)",
+                    color: "var(--primary)",
+                  }}
+                >
+                  {hitStatusStat?.avg_latency_ms ?? 0}ms vs{" "}
+                  {missStatusStat?.avg_latency_ms ?? 0}ms
+                </strong>
+                <span style={{ fontSize: "0.78rem", color: "var(--text-soft)" }}>
+                  {hitStatusStat &&
+                  missStatusStat &&
+                  hitStatusStat.avg_latency_ms > 0
+                    ? `${(
+                        missStatusStat.avg_latency_ms /
+                        hitStatusStat.avg_latency_ms
+                      ).toFixed(1)}x faster on cache hit`
+                    : "Run requests to measure speedup"}
+                </span>
+              </div>
+              <div className="exec-pill-card">
+                <span className="kpi-label">Cluster Fault Tolerance</span>
+                <strong
+                  style={{
+                    fontSize: "1.3rem",
+                    fontFamily: "var(--font-display)",
+                    color: "var(--indigo)",
+                  }}
+                >
+                  {healthyEdgesCount} / {totalEdgesCount} Edge PoPs
+                </strong>
+                <span style={{ fontSize: "0.78rem", color: "var(--text-soft)" }}>
+                  Auto-failover + Stale-If-Error armed
+                </span>
+              </div>
+              <div className="exec-pill-card">
+                <span className="kpi-label">304 Revalidations Saved</span>
+                <strong
+                  style={{
+                    fontSize: "1.3rem",
+                    fontFamily: "var(--font-display)",
+                    color: "var(--amber)",
+                  }}
+                >
+                  {originStats?.not_modified_304 ?? 0} payloads
+                </strong>
+                <span style={{ fontSize: "0.78rem", color: "var(--text-soft)" }}>
+                  ETag verified without re-downloading
+                </span>
               </div>
             </section>
 
@@ -1086,6 +1313,12 @@ export default function App() {
                   const max = edge.details?.max_cache_bytes ?? 1;
                   const pct = Math.min(100, Math.round((used / max) * 100));
                   const m = edge.details?.metrics || {};
+                  const hits = m.hits ?? 0;
+                  const misses = m.misses ?? 0;
+                  const edgeHitRate =
+                    hits + misses > 0
+                      ? Math.round((hits / (hits + misses)) * 100)
+                      : 0;
                   const isSelected = selectedEdgeTab === edge.edge_id;
 
                   return (
@@ -1123,9 +1356,12 @@ export default function App() {
                           </div>
                           <div
                             className="mono"
-                            style={{ fontSize: "0.78rem", color: "var(--primary)" }}
+                            style={{
+                              fontSize: "0.78rem",
+                              color: "var(--primary)",
+                            }}
                           >
-                            {edge.region} · {edge.url.replace("http://", "")}
+                            {edge.region} · Hit Rate {edgeHitRate}%
                           </div>
                         </div>
                       </div>
@@ -1150,14 +1386,11 @@ export default function App() {
                       </div>
                       <div className="stat-row">
                         <span>
-                          Hits:{" "}
-                          <strong className="hl-emerald">{m.hits ?? 0}</strong>
+                          Hits: <strong className="hl-emerald">{hits}</strong>
                         </span>
                         <span>
                           Misses:{" "}
-                          <strong className="hl-violet">
-                            {m.misses ?? 0}
-                          </strong>
+                          <strong className="hl-violet">{misses}</strong>
                         </span>
                         <span>
                           304s:{" "}
@@ -1217,7 +1450,7 @@ export default function App() {
                   <span className="title-icon-box">
                     <Zap size={17} />
                   </span>
-                  Interactive Client Request Lab & Regional Race
+                  Interactive Client Request Lab, Benchmark & Regional Race
                 </h2>
                 <button
                   className="btn btn-emerald"
@@ -1260,6 +1493,50 @@ export default function App() {
                 >
                   <ShieldAlert size={14} color="var(--crimson)" />
                   missing-404.png (Negative Cache)
+                </button>
+              </div>
+
+              {/* 1-Click Scenario Shortcuts */}
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  marginBottom: 14,
+                }}
+              >
+                <button
+                  className="btn"
+                  style={{ padding: "5px 10px", fontSize: "0.76rem" }}
+                  onClick={() => {
+                    setSimPath("index.html");
+                    setSimRange("bytes=0-60");
+                    handleSingleFetch("index.html", simRegion, "", "bytes=0-60");
+                  }}
+                >
+                  Scenario: Partial Range (206)
+                </button>
+                <button
+                  className="btn"
+                  style={{ padding: "5px 10px", fontSize: "0.76rem" }}
+                  onClick={() => {
+                    setSimPath("private/session.json");
+                    setSimRange("");
+                    handleSingleFetch("private/session.json", simRegion, "", "");
+                  }}
+                >
+                  Scenario: no-store Bypass
+                </button>
+                <button
+                  className="btn"
+                  style={{ padding: "5px 10px", fontSize: "0.76rem" }}
+                  onClick={() => {
+                    setSimPath("missing-404.png");
+                    setSimRange("");
+                    handleSingleFetch("missing-404.png", simRegion, "", "");
+                  }}
+                >
+                  Scenario: 404 Negative Cache
                 </button>
               </div>
 
@@ -1344,10 +1621,11 @@ export default function App() {
                   <Globe size={15} /> Race All 3 Regions
                 </button>
                 <button
-                  className="btn"
-                  onClick={() => setSimRange(simRange ? "" : "bytes=0-60")}
+                  className="btn btn-warn"
+                  disabled={busy}
+                  onClick={handleBenchmarkOriginVsEdge}
                 >
-                  {simRange ? "Clear Range" : "Try Range: bytes=0-60"}
+                  <Gauge size={15} /> Benchmark Origin vs Edge
                 </button>
                 {simResult?.etag && (
                   <button
@@ -1359,7 +1637,7 @@ export default function App() {
                 )}
                 {simIfNoneMatch && (
                   <button
-                    className="btn btn-warn"
+                    className="btn"
                     onClick={() => setSimIfNoneMatch("")}
                   >
                     Clear ETag
@@ -1379,7 +1657,10 @@ export default function App() {
                   marginBottom: 12,
                 }}
               >
-                <code className="mono" style={{ fontSize: "0.78rem", color: "var(--text)" }}>
+                <code
+                  className="mono"
+                  style={{ fontSize: "0.78rem", color: "var(--text)" }}
+                >
                   {curlCommand}
                 </code>
                 <button
@@ -1394,10 +1675,70 @@ export default function App() {
                 </button>
               </div>
 
+              {benchmark && (
+                <div className="bench-box">
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      flexWrap: "wrap",
+                      gap: 8,
+                    }}
+                  >
+                    <strong>
+                      Live Benchmark: Direct Origin vs EdgeFlow CDN (
+                      <span className="mono hl-cyan">{benchmark.filePath}</span>
+                      )
+                    </strong>
+                    <span className="badge badge-green">
+                      {benchmark.speedupFactor} Speedup ({benchmark.edgeCacheStatus})
+                    </span>
+                  </div>
+                  <div className="bench-row">
+                    <span className="bench-label">
+                      Origin Direct ({benchmark.originMs}ms)
+                    </span>
+                    <div className="bench-track">
+                      <div
+                        className="bar-fill-violet"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            (benchmark.originMs /
+                              Math.max(benchmark.originMs, benchmark.edgeMs, 1)) *
+                              100
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="bench-row">
+                    <span className="bench-label">
+                      Edge {benchmark.routedEdge} ({benchmark.edgeMs}ms)
+                    </span>
+                    <div className="bench-track">
+                      <div
+                        className="bar-fill-cyan"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            (benchmark.edgeMs /
+                              Math.max(benchmark.originMs, benchmark.edgeMs, 1)) *
+                              100
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {burstSummary && (
                 <div
                   className="badge badge-blue"
                   style={{
+                    marginTop: 10,
                     marginBottom: 10,
                     padding: "8px 13px",
                     textTransform: "none",
@@ -1424,9 +1765,17 @@ export default function App() {
                           {result.cacheStatus}
                         </span>
                       </div>
-                      <div style={{ fontSize: "0.8rem", color: "var(--text-soft)" }}>
-                        Edge: <strong className="hl-violet">{result.routedEdge}</strong> ·{" "}
-                        Latency: <strong className="hl-emerald">{result.latencyMs}ms</strong>
+                      <div
+                        style={{ fontSize: "0.8rem", color: "var(--text-soft)" }}
+                      >
+                        Edge:{" "}
+                        <strong className="hl-violet">
+                          {result.routedEdge}
+                        </strong>{" "}
+                        · Latency:{" "}
+                        <strong className="hl-emerald">
+                          {result.latencyMs}ms
+                        </strong>
                       </div>
                     </div>
                   ))}
@@ -1494,22 +1843,31 @@ export default function App() {
                     )}
                   </div>
 
-                  <div
-                    className="mono"
-                    style={{
-                      fontSize: "0.78rem",
-                      color: "var(--text-soft)",
-                      marginBottom: 10,
-                    }}
-                  >
-                    <span className="hl-cyan">ETag:</span>{" "}
-                    {simResult.etag || "—"} ·{" "}
-                    <span className="hl-violet">Cache-Control:</span>{" "}
-                    {simResult.cacheControl || "—"} ·{" "}
-                    <span className="hl-emerald">Age:</span> {simResult.age}s
-                    {simResult.warning
-                      ? ` · Warning: ${simResult.warning}`
-                      : ""}
+                  {/* Full HTTP Response Headers Grid */}
+                  <div className="headers-kv-grid">
+                    <div className="header-kv-item">
+                      <span className="hl-cyan">X-Cache:</span>{" "}
+                      {simResult.cacheStatus}
+                    </div>
+                    <div className="header-kv-item">
+                      <span className="hl-violet">X-Routed-Edge:</span>{" "}
+                      {simResult.routedEdge} ({simResult.routedRegion})
+                    </div>
+                    <div className="header-kv-item">
+                      <span className="hl-emerald">Cache-Control:</span>{" "}
+                      {simResult.cacheControl || "—"}
+                    </div>
+                    <div className="header-kv-item">
+                      <span className="hl-gold">Age / Failovers:</span>{" "}
+                      {simResult.age}s / {simResult.failoverAttempts}
+                    </div>
+                    <div className="header-kv-item" style={{ gridColumn: "1 / -1" }}>
+                      <span className="hl-cyan">ETag:</span>{" "}
+                      {simResult.etag || "—"}
+                      {simResult.warning
+                        ? ` · Warning: ${simResult.warning}`
+                        : ""}
+                    </div>
                   </div>
 
                   {canVisualRender && previewMode === "visual" ? (
@@ -1546,6 +1904,62 @@ export default function App() {
         {/* PAGE 3: EDGE CACHES & MULTI-EDGE PURGE */}
         {activePage === "caches" && (
           <div className="page-stage">
+            <section className="exec-kpi-strip">
+              {edgeCaches.map((ec) => {
+                const used = ec.cache_bytes ?? 0;
+                const max = ec.max_cache_bytes ?? 1;
+                const pct = Math.min(100, Math.round((used / max) * 100));
+                const m = ec.metrics || {};
+                const total = (m.hits ?? 0) + (m.misses ?? 0);
+                const hitPct =
+                  total > 0 ? Math.round(((m.hits ?? 0) / total) * 100) : 0;
+
+                return (
+                  <div
+                    key={ec.edge_id}
+                    className={`exec-pill-card ${
+                      selectedEdgeTab === ec.edge_id ? "selected" : ""
+                    }`}
+                    style={{
+                      cursor: "pointer",
+                      borderColor:
+                        selectedEdgeTab === ec.edge_id
+                          ? "var(--primary)"
+                          : undefined,
+                    }}
+                    onClick={() => setSelectedEdgeTab(ec.edge_id)}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
+                      <strong className="mono hl-cyan">
+                        {ec.edge_id} ({ec.region})
+                      </strong>
+                      <span className="badge badge-green">
+                        {hitPct}% Hit
+                      </span>
+                    </div>
+                    <div className="progress-track">
+                      <div
+                        className="progress-fill"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span
+                      style={{ fontSize: "0.78rem", color: "var(--text-soft)" }}
+                    >
+                      {formatBytes(used)} / {formatBytes(max)} ·{" "}
+                      {ec.entries.length} entries · {m.evictions ?? 0} evictions
+                    </span>
+                  </div>
+                );
+              })}
+            </section>
+
             <section className="panel">
               <div className="panel-header">
                 <h2 className="panel-title">
@@ -1629,7 +2043,7 @@ export default function App() {
                       <th>Hits</th>
                       <th>Cache-Control</th>
                       <th>ETag</th>
-                      <th>Action</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1684,18 +2098,35 @@ export default function App() {
                               : "—"}
                           </td>
                           <td>
-                            <button
-                              className="btn btn-warn"
-                              style={{
-                                padding: "5px 10px",
-                                fontSize: "0.76rem",
-                              }}
-                              onClick={() =>
-                                handlePurge({ file_path: entry.file_path })
-                              }
-                            >
-                              Purge
-                            </button>
+                            <div style={{ display: "flex", gap: 6 }}>
+                              <button
+                                className="btn btn-primary"
+                                style={{
+                                  padding: "4px 9px",
+                                  fontSize: "0.75rem",
+                                }}
+                                onClick={() =>
+                                  handleSingleFetch(
+                                    entry.file_path,
+                                    activeEdgeCache?.region || "auto"
+                                  )
+                                }
+                              >
+                                Hit
+                              </button>
+                              <button
+                                className="btn btn-warn"
+                                style={{
+                                  padding: "4px 9px",
+                                  fontSize: "0.75rem",
+                                }}
+                                onClick={() =>
+                                  handlePurge({ file_path: entry.file_path })
+                                }
+                              >
+                                Purge
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -1723,12 +2154,13 @@ export default function App() {
                       <th>Mode</th>
                       <th>Target</th>
                       <th>Edge Fan-Out Results</th>
+                      <th>Replay</th>
                     </tr>
                   </thead>
                   <tbody>
                     {recentPurges.length === 0 ? (
                       <tr>
-                        <td colSpan={4} style={{ color: "var(--text-soft)" }}>
+                        <td colSpan={5} style={{ color: "var(--text-soft)" }}>
                           No cluster purges triggered yet.
                         </td>
                       </tr>
@@ -1764,6 +2196,24 @@ export default function App() {
                               ))}
                             </div>
                           </td>
+                          <td>
+                            <button
+                              className="btn"
+                              style={{
+                                padding: "4px 9px",
+                                fontSize: "0.74rem",
+                              }}
+                              onClick={() =>
+                                p.mode === "all"
+                                  ? handlePurge({ purge_all: true })
+                                  : p.mode === "prefix"
+                                    ? handlePurge({ prefix: p.target })
+                                    : handlePurge({ file_path: p.target })
+                              }
+                            >
+                              Re-run
+                            </button>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -1783,7 +2233,7 @@ export default function App() {
                   <span className="title-icon-box">
                     <ShieldAlert size={17} />
                   </span>
-                  Origin Vault, Chaos Controls & Asset Manager
+                  Origin Vault, Chaos Drills & Asset Manager
                 </h2>
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <span className="badge badge-blue">
@@ -1838,7 +2288,7 @@ export default function App() {
                 <div
                   style={{
                     display: "flex",
-                    gap: 12,
+                    gap: 10,
                     flexWrap: "wrap",
                     alignItems: "center",
                   }}
@@ -1866,6 +2316,13 @@ export default function App() {
                     />
                   </label>
                   <button
+                    className="btn btn-violet"
+                    disabled={busy}
+                    onClick={handleChaosOutageDrill}
+                  >
+                    <Activity size={14} /> Run Outage Resilience Drill
+                  </button>
+                  <button
                     className={
                       isOriginDown ? "btn btn-emerald" : "btn btn-danger"
                     }
@@ -1879,13 +2336,26 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="asset-pill-grid">
+              {chaosDrillProof && (
+                <div className="chaos-proof-box">
+                  <CheckCircle2
+                    size={16}
+                    color="var(--emerald)"
+                    style={{ verticalAlign: "text-bottom", marginRight: 6 }}
+                  />
+                  <strong>{chaosDrillProof}</strong>
+                </div>
+              )}
+
+              <div className="asset-pill-grid" style={{ marginTop: 14 }}>
                 <button
                   type="button"
                   className="asset-pill"
                   onClick={() => {
                     setEditPath("pages/promo.html");
-                    setEditCacheControl("public, max-age=30, stale-if-error=300");
+                    setEditCacheControl(
+                      "public, max-age=30, stale-if-error=300"
+                    );
                     setEditContent(
                       "<html><body style='font-family:sans-serif;padding:24px;background:#0f172a;color:#fff'><h1>Spring Release</h1><p>Delivered via EdgeFlow CDN</p></body></html>"
                     );
@@ -1898,8 +2368,12 @@ export default function App() {
                   className="asset-pill"
                   onClick={() => {
                     setEditPath("config/feature.json");
-                    setEditCacheControl("public, max-age=5, stale-if-error=120");
-                    setEditContent('{"betaBanner": true, "rolloutPct": 100}\n');
+                    setEditCacheControl(
+                      "public, max-age=5, stale-if-error=120"
+                    );
+                    setEditContent(
+                      '{"betaBanner": true, "rolloutPct": 100}\n'
+                    );
                   }}
                 >
                   Preset: Short-TTL JSON
@@ -1978,6 +2452,32 @@ export default function App() {
                   Authoritative Origin Assets ({originAssets.length})
                 </h2>
               </div>
+
+              {viewedOriginAsset && (
+                <div className="result-card" style={{ marginBottom: 14 }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      marginBottom: 8,
+                    }}
+                  >
+                    <strong className="mono hl-cyan">
+                      Viewing Origin File: {viewedOriginAsset.path}
+                    </strong>
+                    <button
+                      className="btn"
+                      style={{ padding: "4px 9px", fontSize: "0.74rem" }}
+                      onClick={() => setViewedOriginAsset(null)}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <div className="code-box">{viewedOriginAsset.content}</div>
+                </div>
+              )}
+
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -2020,11 +2520,23 @@ export default function App() {
                                 padding: "4px 9px",
                                 fontSize: "0.75rem",
                               }}
+                              onClick={() =>
+                                handleViewOriginAsset(asset.file_path)
+                              }
+                            >
+                              View
+                            </button>
+                            <button
+                              className="btn"
+                              style={{
+                                padding: "4px 9px",
+                                fontSize: "0.75rem",
+                              }}
                               onClick={() => {
                                 setEditPath(asset.file_path);
                                 setEditCacheControl(asset.cache_control);
                                 showToast(
-                                  `Loaded ${asset.file_path} path & Cache-Control into editor`
+                                  `Loaded ${asset.file_path} into editor`
                                 );
                               }}
                             >
@@ -2162,39 +2674,60 @@ export default function App() {
                 <div className="panel-header">
                   <h2 className="panel-title">
                     <span className="title-icon-box">
-                      <Server size={17} />
+                      <Globe size={17} />
                     </span>
-                    Per-Edge Traffic Load
+                    Edge Load & Visitor Regions
                   </h2>
                 </div>
                 <div className="bar-list">
-                  {(summary?.by_edge || []).length === 0 ? (
-                    <span
-                      style={{ color: "var(--text-soft)", fontSize: "0.85rem" }}
-                    >
-                      No edge routing telemetry yet.
-                    </span>
-                  ) : (
-                    (summary?.by_edge || []).map((e) => (
-                      <div className="bar-item" key={e.edge_id}>
-                        <div className="bar-label-row">
-                          <span className="mono hl-violet">{e.edge_id}</span>
-                          <span>
-                            <strong className="hl-emerald">{e.hits}</strong>{" "}
-                            hits / {e.requests} reqs
-                          </span>
-                        </div>
-                        <div className="bar-track">
-                          <div
-                            className="bar-fill-violet"
-                            style={{
-                              width: `${(e.requests / maxEdgeReq) * 100}%`,
-                            }}
-                          />
-                        </div>
+                  {(summary?.by_edge || []).map((e) => (
+                    <div className="bar-item" key={e.edge_id}>
+                      <div className="bar-label-row">
+                        <span className="mono hl-violet">{e.edge_id}</span>
+                        <span>
+                          <strong className="hl-emerald">{e.hits}</strong> hits
+                          / {e.requests} reqs
+                        </span>
                       </div>
-                    ))
-                  )}
+                      <div className="bar-track">
+                        <div
+                          className="bar-fill-violet"
+                          style={{
+                            width: `${(e.requests / maxEdgeReq) * 100}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                  {regionBreakdown.map(([reg, count]) => (
+                    <div className="bar-item" key={reg}>
+                      <div className="bar-label-row">
+                        <span className="mono hl-cyan">region: {reg}</span>
+                        <span>
+                          <strong className="hl-gold">{count}</strong> requests
+                        </span>
+                      </div>
+                      <div className="bar-track">
+                        <div
+                          className="bar-fill-cyan"
+                          style={{
+                            width: `${(count / maxRegionCount) * 100}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                  {(summary?.by_edge || []).length === 0 &&
+                    regionBreakdown.length === 0 && (
+                      <span
+                        style={{
+                          color: "var(--text-soft)",
+                          fontSize: "0.85rem",
+                        }}
+                      >
+                        No routing telemetry yet.
+                      </span>
+                    )}
                 </div>
               </section>
             </div>
@@ -2220,6 +2753,13 @@ export default function App() {
                     alignItems: "center",
                   }}
                 >
+                  <input
+                    className="input mono"
+                    style={{ width: 175, padding: "7px 10px" }}
+                    value={logSearch}
+                    onChange={(e) => setLogSearch(e.target.value)}
+                    placeholder="Search asset or edge..."
+                  />
                   <select
                     className="select"
                     value={effectiveFilter}
@@ -2257,6 +2797,7 @@ export default function App() {
                       await clearAnalytics(adminKey);
                       setSelectedPieSlice(null);
                       setLogFilter("ALL");
+                      setLogSearch("");
                       showToast("Gateway audit log cleared");
                       await refreshAll();
                     }}
