@@ -581,6 +581,17 @@ def create_edge_app(
                     is_negative=False,
                 )
                 app.state.metrics["misses"] += 1
+                saved_entry = db.get_entry(rel_path)
+                if saved_entry is not None and cache_file.is_file():
+                    return _build_client_response(
+                        request=request,
+                        cache_file=cache_file,
+                        entry=saved_entry,
+                        cache_status="MISS",
+                        edge_id=cfg.edge_id,
+                        region=cfg.region,
+                        now=now,
+                    )
                 cache_status = "MISS"
             else:
                 if db.delete_entry(rel_path):
