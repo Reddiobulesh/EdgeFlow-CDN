@@ -15,12 +15,14 @@ import {
   HardDrive,
   Layers,
   Lock,
+  Moon,
   Play,
   RefreshCw,
   Server,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Sun,
   Trash2,
   Upload,
   Zap,
@@ -52,6 +54,7 @@ import { ParticleField } from "./components/ParticleField";
 import { PacketPulse, TopologyCanvas } from "./components/TopologyCanvas";
 
 type PageId = "overview" | "lab" | "caches" | "origin" | "analytics";
+type ThemeMode = "light" | "dark";
 
 const PAGES: { id: PageId; label: string }[] = [
   { id: "overview", label: "Overview & Topology" },
@@ -64,6 +67,11 @@ const PAGES: { id: PageId; label: string }[] = [
 function readHashPage(): PageId {
   const hash = window.location.hash.replace("#", "") as PageId;
   return PAGES.some((p) => p.id === hash) ? hash : "overview";
+}
+
+function readInitialTheme(): ThemeMode {
+  const saved = window.localStorage.getItem("edgeflow-theme");
+  return saved === "dark" ? "dark" : "light";
 }
 
 function statusBadgeClass(status: string): string {
@@ -91,26 +99,28 @@ function formatBytes(bytes: number): string {
 
 function AssetIcon({ path }: { path: string }) {
   if (path.endsWith(".svg") || path.endsWith(".png")) {
-    return <FileImage size={14} color="#38bdf8" />;
+    return <FileImage size={14} color="#2563eb" />;
   }
   if (path.endsWith(".json")) {
-    return <FileJson size={14} color="#fbbf24" />;
+    return <FileJson size={14} color="#d97706" />;
   }
   if (path.endsWith(".html") || path.endsWith(".css") || path.endsWith(".js")) {
-    return <FileCode2 size={14} color="#c084fc" />;
+    return <FileCode2 size={14} color="#4f46e5" />;
   }
   if (path.includes("private")) {
-    return <Lock size={14} color="#f87171" />;
+    return <Lock size={14} color="#e11d48" />;
   }
-  return <FileText size={14} color="#34d399" />;
+  return <FileText size={14} color="#059669" />;
 }
 
 function RingGauge({
   percent,
   color,
+  theme,
 }: {
   percent: number;
   color: string;
+  theme: ThemeMode;
 }) {
   const clamped = Math.max(0, Math.min(100, percent));
   const r = 22;
@@ -124,7 +134,11 @@ function RingGauge({
         cy="29"
         r={r}
         fill="none"
-        stroke="rgba(148, 163, 184, 0.2)"
+        stroke={
+          theme === "light"
+            ? "rgba(15, 23, 42, 0.1)"
+            : "rgba(148, 163, 184, 0.2)"
+        }
         strokeWidth="5"
       />
       <circle
@@ -144,7 +158,7 @@ function RingGauge({
         x="29"
         y="33"
         textAnchor="middle"
-        fill="#ffffff"
+        fill={theme === "light" ? "#0f172a" : "#ffffff"}
         fontSize="11"
         fontWeight="700"
         fontFamily="Space Grotesk, sans-serif"
@@ -157,14 +171,15 @@ function RingGauge({
 
 function segmentColor(cacheStatus: string): string {
   const s = cacheStatus.toUpperCase();
-  if (s === "HIT" || s === "HIT-COALESCED") return "#34d399";
-  if (s === "REVALIDATED" || s === "NEGATIVE-HIT") return "#38bdf8";
-  if (s === "STALE" || s === "BYPASS") return "#fbbf24";
-  if (s === "MISS") return "#c084fc";
-  return "#f87171";
+  if (s === "HIT" || s === "HIT-COALESCED") return "#059669";
+  if (s === "REVALIDATED" || s === "NEGATIVE-HIT") return "#2563eb";
+  if (s === "STALE" || s === "BYPASS") return "#d97706";
+  if (s === "MISS") return "#4f46e5";
+  return "#e11d48";
 }
 
 export default function App() {
+  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
   const [activePage, setActivePage] = useState<PageId>(readHashPage);
   const [adminKey, setAdminKey] = useState("edgeflow-admin-key");
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -196,7 +211,7 @@ export default function App() {
   const [burstSummary, setBurstSummary] = useState<string | null>(null);
   const [activePacket, setActivePacket] = useState<PacketPulse | null>(null);
 
-  // Caches & Purge page state
+  // Caches & Purge state
   const [prefixPurge, setPrefixPurge] = useState("styles/");
 
   // Origin Asset Editor state
@@ -210,6 +225,11 @@ export default function App() {
 
   // Analytics filter
   const [logFilter, setLogFilter] = useState("ALL");
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem("edgeflow-theme", theme);
+  }, [theme]);
 
   const navigate = useCallback((page: PageId) => {
     setActivePage(page);
@@ -529,11 +549,11 @@ export default function App() {
         <div className="aurora-orb orb-2" />
         <div className="aurora-orb orb-3" />
       </div>
-      <ParticleField />
+      <ParticleField theme={theme} />
 
       {toastMsg && <div className="toast-banner">{toastMsg}</div>}
 
-      {/* Sticky Real-Time Header Navigation */}
+      {/* Sticky Top Header Navigation */}
       <header className="top-navbar">
         <div className="navbar-inner">
           <div className="nav-brand" onClick={() => navigate("overview")}>
@@ -564,6 +584,15 @@ export default function App() {
           </nav>
 
           <div className="nav-actions">
+            <button
+              className="btn"
+              style={{ padding: "7px 11px", fontSize: "0.8rem" }}
+              onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+              title="Switch Light / Dark theme"
+            >
+              {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
+              {theme === "light" ? "Dark" : "Light"}
+            </button>
             <select
               className="select"
               style={{ padding: "6px 9px", fontSize: "0.78rem" }}
@@ -626,25 +655,14 @@ export default function App() {
                     <span className="hl-gold">Singleflight Stampede Shield</span>{" "}
                     & SQLite WAL Persistence.
                   </p>
-                </div>
-
-                <div className="hero-controls">
                   <div className="control-strip">
-                    <span
-                      style={{
-                        fontSize: "0.75rem",
-                        color: "#bae6fd",
-                        fontWeight: 600,
-                      }}
-                    >
-                      Admin Key:
-                    </span>
                     <input
                       className="input mono"
-                      style={{ width: 170, padding: "7px 10px" }}
+                      style={{ width: 175, padding: "7px 10px" }}
                       value={adminKey}
                       onChange={(e) => setAdminKey(e.target.value)}
                       placeholder="Admin Key"
+                      title="X-Admin-Key"
                     />
                     <button
                       className="btn btn-violet"
@@ -654,8 +672,61 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+
+                <div className="hero-media-card">
+                  <div className="hero-art-frame">
+                    <img
+                      src="/images/hero-network.jpg"
+                      alt="Global EdgeFlow CDN Network"
+                      className="hero-art-img"
+                    />
+                    <div className="hero-art-glint" />
+                  </div>
+                  <div>
+                    <div
+                      style={{
+                        fontFamily: "var(--font-display)",
+                        fontWeight: 700,
+                        fontSize: "0.95rem",
+                        color: "var(--text)",
+                        marginBottom: 4,
+                      }}
+                    >
+                      Global Edge Mesh
+                    </div>
+                    <div style={{ fontSize: "0.8rem", color: "var(--text-soft)" }}>
+                      Deterministic HRW routing with automatic circuit-breaker
+                      failover.
+                    </div>
+                  </div>
+                </div>
               </div>
             </section>
+
+            {/* Live Kinetic Event Ticker */}
+            <div className="live-ticker-bar">
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <span className="radar-badge">
+                  <span className={`live-dot ${isOriginDown ? "danger" : ""}`} />
+                </span>
+                <strong>Live Stream:</strong>
+                {recentRequests.length > 0 ? (
+                  <span>
+                    Latest <span className="mono hl-cyan">{recentRequests[0].file_path}</span>{" "}
+                    routed via <span className="mono hl-violet">{recentRequests[0].edge_id}</span>{" "}
+                    (<span className="hl-emerald">{recentRequests[0].cache_status}</span> ·{" "}
+                    <span className="hl-gold">{recentRequests[0].latency_ms}ms</span>)
+                  </span>
+                ) : (
+                  <span style={{ color: "var(--text-soft)" }}>
+                    Ready — click <span className="hl-emerald">Live Flow Tour</span> to watch packets animate in real time.
+                  </span>
+                )}
+              </div>
+              <span className="badge badge-blue">
+                {healthyEdgesCount}/{totalEdgesCount} Edge PoPs Active
+              </span>
+            </div>
 
             {/* KPI Cards */}
             <section className="kpi-grid">
@@ -670,7 +741,7 @@ export default function App() {
                     delivered globally
                   </div>
                 </div>
-                <Zap size={30} color="#38bdf8" />
+                <Zap size={30} color="var(--primary)" />
               </div>
 
               <div className="kpi-card">
@@ -695,14 +766,18 @@ export default function App() {
                 </div>
                 <RingGauge
                   percent={summary?.hit_ratio_pct ?? 0}
-                  color="#34d399"
+                  color="#059669"
+                  theme={theme}
                 />
               </div>
 
               <div className="kpi-card">
                 <div>
                   <div className="kpi-label">Origin Load Offload</div>
-                  <div className="kpi-value" style={{ color: "var(--cyan)" }}>
+                  <div
+                    className="kpi-value"
+                    style={{ color: "var(--primary)" }}
+                  >
                     {summary?.origin_offload_pct ?? 0}%
                   </div>
                   <div className="kpi-sub">
@@ -718,14 +793,15 @@ export default function App() {
                 </div>
                 <RingGauge
                   percent={summary?.origin_offload_pct ?? 0}
-                  color="#38bdf8"
+                  color="#2563eb"
+                  theme={theme}
                 />
               </div>
 
               <div className="kpi-card">
                 <div>
                   <div className="kpi-label">Avg Gateway Latency</div>
-                  <div className="kpi-value" style={{ color: "var(--violet)" }}>
+                  <div className="kpi-value" style={{ color: "var(--indigo)" }}>
                     {summary?.avg_latency_ms ?? 0} ms
                   </div>
                   <div className="kpi-sub">
@@ -735,7 +811,7 @@ export default function App() {
                     </span>
                   </div>
                 </div>
-                <Flame size={30} color="#c084fc" />
+                <Flame size={30} color="var(--indigo)" />
               </div>
             </section>
 
@@ -751,7 +827,7 @@ export default function App() {
                   <h3>
                     <ShieldCheck
                       size={18}
-                      color="#34d399"
+                      color="var(--emerald)"
                       style={{ verticalAlign: "text-bottom", marginRight: 6 }}
                     />
                     Origin Shield & High-Availability Guarantees
@@ -789,7 +865,7 @@ export default function App() {
                     style={{
                       fontFamily: "var(--font-display)",
                       fontSize: "1rem",
-                      color: "#ffffff",
+                      color: "var(--text)",
                     }}
                   >
                     Live Cache Outcome Mix
@@ -805,7 +881,7 @@ export default function App() {
                       className="segment-part"
                       style={{
                         width: "100%",
-                        background: "rgba(56, 189, 248, 0.25)",
+                        background: "var(--primary-soft)",
                       }}
                     />
                   ) : (
@@ -825,7 +901,7 @@ export default function App() {
 
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   {(summary?.by_status || []).length === 0 ? (
-                    <span style={{ fontSize: "0.82rem", color: "#cbd5e1" }}>
+                    <span style={{ fontSize: "0.82rem", color: "var(--text-soft)" }}>
                       Click <span className="hl-emerald">Live Flow Tour</span>{" "}
                       above to stream live packets.
                     </span>
@@ -844,7 +920,7 @@ export default function App() {
               </div>
             </section>
 
-            {/* Live Network Topology & Packet Flow (Preserved Intact) */}
+            {/* Live Network Topology & Packet Flow (Preserved) */}
             <section className="panel">
               <div className="panel-header">
                 <h2 className="panel-title">
@@ -886,6 +962,7 @@ export default function App() {
                 originOutage={isOriginDown}
                 activePacket={activePacket}
                 selectedEdge={selectedEdgeTab}
+                theme={theme}
                 onSelectEdge={(edgeId) => {
                   setSelectedEdgeTab(edgeId);
                   navigate("caches");
@@ -929,7 +1006,7 @@ export default function App() {
                               style={{
                                 fontFamily: "var(--font-display)",
                                 fontSize: "1.02rem",
-                                color: "#ffffff",
+                                color: "var(--text)",
                               }}
                             >
                               {edge.edge_id}
@@ -940,7 +1017,7 @@ export default function App() {
                           </div>
                           <div
                             className="mono"
-                            style={{ fontSize: "0.78rem", color: "#7dd3fc" }}
+                            style={{ fontSize: "0.78rem", color: "var(--primary)" }}
                           >
                             {edge.region} · {edge.url.replace("http://", "")}
                           </div>
@@ -956,7 +1033,7 @@ export default function App() {
                       <div className="stat-row">
                         <span>
                           Disk Cache:{" "}
-                          <strong style={{ color: "#7dd3fc" }}>
+                          <strong className="hl-cyan">
                             {formatBytes(used)}
                           </strong>{" "}
                           / {formatBytes(max)}
@@ -967,20 +1044,15 @@ export default function App() {
                       </div>
                       <div className="stat-row">
                         <span>
-                          Hits:{" "}
-                          <strong style={{ color: "#34d399" }}>
-                            {m.hits ?? 0}
-                          </strong>
+                          Hits: <strong className="hl-emerald">{m.hits ?? 0}</strong>
                         </span>
                         <span>
                           Misses:{" "}
-                          <strong style={{ color: "#c084fc" }}>
-                            {m.misses ?? 0}
-                          </strong>
+                          <strong className="hl-violet">{m.misses ?? 0}</strong>
                         </span>
                         <span>
                           304s:{" "}
-                          <strong style={{ color: "#38bdf8" }}>
+                          <strong className="hl-cyan">
                             {m.revalidations ?? 0}
                           </strong>
                         </span>
@@ -1023,6 +1095,7 @@ export default function App() {
                 originOutage={isOriginDown}
                 activePacket={activePacket}
                 selectedEdge={selectedEdgeTab}
+                theme={theme}
                 onSelectEdge={(edgeId) => setSelectedEdgeTab(edgeId)}
               />
 
@@ -1047,7 +1120,7 @@ export default function App() {
                   }`}
                   onClick={() => setSimPath("missing-404.png")}
                 >
-                  <ShieldAlert size={14} color="#f87171" />
+                  <ShieldAlert size={14} color="#e11d48" />
                   missing-404.png (Negative Cache)
                 </button>
               </div>
@@ -1127,9 +1200,7 @@ export default function App() {
                 </button>
                 <button
                   className="btn"
-                  onClick={() =>
-                    setSimRange(simRange ? "" : "bytes=0-60")
-                  }
+                  onClick={() => setSimRange(simRange ? "" : "bytes=0-60")}
                 >
                   {simRange ? "Clear Range" : "Try Range: bytes=0-60"}
                 </button>
@@ -1229,7 +1300,7 @@ export default function App() {
                     className="mono"
                     style={{
                       fontSize: "0.78rem",
-                      color: "#cbd5e1",
+                      color: "var(--text-soft)",
                       marginBottom: 10,
                     }}
                   >
@@ -1344,7 +1415,7 @@ export default function App() {
                     {!activeEdgeCache ||
                     activeEdgeCache.entries.length === 0 ? (
                       <tr>
-                        <td colSpan={8} style={{ color: "#cbd5e1" }}>
+                        <td colSpan={8} style={{ color: "var(--text-soft)" }}>
                           No entries cached on{" "}
                           <span className="hl-cyan">{selectedEdgeTab}</span> yet.
                           Visit{" "}
@@ -1437,7 +1508,7 @@ export default function App() {
                   <tbody>
                     {recentPurges.length === 0 ? (
                       <tr>
-                        <td colSpan={4} style={{ color: "#cbd5e1" }}>
+                        <td colSpan={4} style={{ color: "var(--text-soft)" }}>
                           No cluster purges triggered yet.
                         </td>
                       </tr>
@@ -1517,12 +1588,12 @@ export default function App() {
                       style={{
                         fontFamily: "var(--font-display)",
                         fontSize: "1.05rem",
-                        color: "#ffffff",
+                        color: "var(--text)",
                       }}
                     >
                       Origin Vault & Fault Injection
                     </strong>
-                    <div style={{ fontSize: "0.82rem", color: "#e2e8f0" }}>
+                    <div style={{ fontSize: "0.82rem", color: "var(--text-soft)" }}>
                       Inject <span className="hl-gold">503 Outages</span> or{" "}
                       <span className="hl-cyan">Latency Delays</span> to prove
                       Edge resilience live
@@ -1646,7 +1717,13 @@ export default function App() {
                           {asset.etag.slice(0, 14)}...
                         </td>
                         <td>
-                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              gap: 6,
+                              flexWrap: "wrap",
+                            }}
+                          >
                             <button
                               className="btn"
                               style={{
@@ -1711,7 +1788,9 @@ export default function App() {
                 </div>
                 <div className="bar-list">
                   {(summary?.top_files || []).length === 0 ? (
-                    <span style={{ color: "#cbd5e1", fontSize: "0.85rem" }}>
+                    <span
+                      style={{ color: "var(--text-soft)", fontSize: "0.85rem" }}
+                    >
                       No traffic recorded yet.
                     </span>
                   ) : (
@@ -1749,7 +1828,9 @@ export default function App() {
                 </div>
                 <div className="bar-list">
                   {(summary?.by_edge || []).length === 0 ? (
-                    <span style={{ color: "#cbd5e1", fontSize: "0.85rem" }}>
+                    <span
+                      style={{ color: "var(--text-soft)", fontSize: "0.85rem" }}
+                    >
                       No edge routing telemetry yet.
                     </span>
                   ) : (
@@ -1806,7 +1887,10 @@ export default function App() {
                     <option value="BYPASS">BYPASS</option>
                     <option value="NEGATIVE-HIT">NEGATIVE-HIT</option>
                   </select>
-                  <button className="btn btn-primary" onClick={handleExportLogsJson}>
+                  <button
+                    className="btn btn-primary"
+                    onClick={handleExportLogsJson}
+                  >
                     <Download size={14} /> Export JSON
                   </button>
                   <button
@@ -1840,7 +1924,7 @@ export default function App() {
                   <tbody>
                     {filteredRequests.length === 0 ? (
                       <tr>
-                        <td colSpan={9} style={{ color: "#cbd5e1" }}>
+                        <td colSpan={9} style={{ color: "var(--text-soft)" }}>
                           No matching gateway requests recorded yet.
                         </td>
                       </tr>
@@ -1879,42 +1963,17 @@ export default function App() {
         )}
       </div>
 
-      {/* Dynamic Real-Time Footer */}
-      <footer className="app-footer">
-        <div className="footer-inner">
-          <div className="footer-meta">
+      {/* Minimal Slim Footer Bar */}
+      <footer className="slim-footer">
+        <div className="slim-footer-inner">
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <span className={`live-dot ${isOriginDown ? "danger" : ""}`} />
-            <strong style={{ color: "#ffffff" }}>EdgeFlow CDN v2.0</strong>
-            <span>·</span>
             <span>
-              Last Sync: <span className="hl-cyan">{lastSyncedAt}</span>
-            </span>
-            <span>·</span>
-            <span>
-              Hit Ratio:{" "}
-              <span className="hl-emerald">
-                {summary?.hit_ratio_pct ?? 0}%
-              </span>
-            </span>
-            <span>·</span>
-            <span className="mono" style={{ color: "#bae6fd" }}>
-              GW :8000 | Origin :8001 | PoPs :8101–8103
+              <strong>EdgeFlow CDN</strong> · Synced {lastSyncedAt} · Hit
+              Ratio {summary?.hit_ratio_pct ?? 0}%
             </span>
           </div>
-
-          <div className="footer-links">
-            {PAGES.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={`tab-btn ${activePage === p.id ? "active" : ""}`}
-                style={{ padding: "5px 10px", fontSize: "0.76rem" }}
-                onClick={() => navigate(p.id)}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
+          <span>© 2026 EdgeFlow CDN · FastAPI · SQLite · React</span>
         </div>
       </footer>
     </>

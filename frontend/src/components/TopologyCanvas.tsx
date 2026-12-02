@@ -15,6 +15,7 @@ interface TopologyCanvasProps {
   activePacket: PacketPulse | null;
   selectedEdge: string;
   onSelectEdge: (edgeId: string) => void;
+  theme: "light" | "dark";
 }
 
 const EDGE_POSITIONS: Record<string, { y: number; label: string }> = {
@@ -26,11 +27,11 @@ const EDGE_POSITIONS: Record<string, { y: number; label: string }> = {
 function packetColor(cacheStatus: string): string {
   const s = cacheStatus.toUpperCase();
   if (s === "HIT" || s === "HIT-COALESCED" || s === "REVALIDATED") {
-    return "#22c55e";
+    return "#059669";
   }
-  if (s === "STALE") return "#f59e0b";
-  if (s === "MISS" || s === "BYPASS") return "#a78bfa";
-  return "#38bdf8";
+  if (s === "STALE") return "#d97706";
+  if (s === "MISS" || s === "BYPASS") return "#4f46e5";
+  return "#2563eb";
 }
 
 export function TopologyCanvas({
@@ -39,7 +40,16 @@ export function TopologyCanvas({
   activePacket,
   selectedEdge,
   onSelectEdge,
+  theme,
 }: TopologyCanvasProps) {
+  const isLight = theme === "light";
+  const nodeFill = isLight ? "#ffffff" : "rgba(15, 23, 42, 0.94)";
+  const nodeTitle = isLight ? "#0f172a" : "#ffffff";
+  const nodeSub = isLight ? "#475569" : "#94a3b8";
+  const nodeStroke = isLight
+    ? "rgba(37, 99, 235, 0.25)"
+    : "rgba(56, 189, 248, 0.35)";
+
   const edges = health?.edges || [
     {
       edge_id: "edge-1",
@@ -72,7 +82,7 @@ export function TopologyCanvas({
 
   const pulseColor = activePacket
     ? packetColor(activePacket.cacheStatus)
-    : "#38bdf8";
+    : "#2563eb";
   const activeEdgeId = activePacket?.edgeId || "";
   const showOriginFlow = Boolean(activePacket?.originHit);
 
@@ -95,24 +105,24 @@ export function TopologyCanvas({
       >
         <defs>
           <filter id="glow-cyan" x="-40%" y="-40%" width="180%" height="180%">
-            <feGaussianBlur stdDeviation="4" result="blur" />
+            <feGaussianBlur stdDeviation="3.5" result="blur" />
             <feMerge>
               <feMergeNode in="blur" />
               <feMergeNode in="SourceGraphic" />
             </feMerge>
           </filter>
           <linearGradient id="gw-grad" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#0ea5e9" />
-            <stop offset="100%" stopColor="#6366f1" />
+            <stop offset="0%" stopColor="#2563eb" />
+            <stop offset="100%" stopColor="#059669" />
           </linearGradient>
           <linearGradient id="origin-grad" x1="0" y1="0" x2="1" y2="1">
             <stop
               offset="0%"
-              stopColor={originOutage ? "#ef4444" : "#8b5cf6"}
+              stopColor={originOutage ? "#e11d48" : "#4f46e5"}
             />
             <stop
               offset="100%"
-              stopColor={originOutage ? "#b91c1c" : "#0284c7"}
+              stopColor={originOutage ? "#be123c" : "#2563eb"}
             />
           </linearGradient>
         </defs>
@@ -130,7 +140,11 @@ export function TopologyCanvas({
                 className={
                   isCurrent ? "flow-line-active" : "flow-line-idle"
                 }
-                style={isCurrent ? { color: pulseColor, stroke: pulseColor } : undefined}
+                style={
+                  isCurrent
+                    ? { color: pulseColor, stroke: pulseColor }
+                    : undefined
+                }
               />
               {isCurrent && activePacket && (
                 <circle
@@ -150,7 +164,10 @@ export function TopologyCanvas({
 
         {/* Gateway -> Edge & Edge -> Origin Paths */}
         {edges.map((edge) => {
-          const pos = EDGE_POSITIONS[edge.edge_id] || { y: 165, label: edge.region };
+          const pos = EDGE_POSITIONS[edge.edge_id] || {
+            y: 165,
+            label: edge.region,
+          };
           const isTarget = activeEdgeId === edge.edge_id;
           const isHealthy = edge.status === "healthy";
           const gwToEdgeId = `gw-to-${edge.edge_id}`;
@@ -162,12 +179,13 @@ export function TopologyCanvas({
                 id={gwToEdgeId}
                 d={`M 425 165 C 495 165, 505 ${pos.y}, 580 ${pos.y}`}
                 fill="none"
-                className={
-                  isTarget ? "flow-line-active" : "flow-line-idle"
-                }
+                className={isTarget ? "flow-line-active" : "flow-line-idle"}
                 style={
                   !isHealthy
-                    ? { stroke: "rgba(239, 68, 68, 0.5)", strokeDasharray: "4 6" }
+                    ? {
+                        stroke: "rgba(225, 29, 72, 0.55)",
+                        strokeDasharray: "4 6",
+                      }
                     : isTarget
                       ? { color: pulseColor, stroke: pulseColor }
                       : undefined
@@ -185,7 +203,7 @@ export function TopologyCanvas({
                 }
                 style={
                   isTarget && showOriginFlow
-                    ? { color: "#a78bfa", stroke: "#a78bfa" }
+                    ? { color: "#4f46e5", stroke: "#4f46e5" }
                     : { opacity: 0.45 }
                 }
               />
@@ -212,7 +230,7 @@ export function TopologyCanvas({
                 <circle
                   key={`pkt-o-${activePacket.id}`}
                   r="6"
-                  fill="#a78bfa"
+                  fill="#4f46e5"
                   filter="url(#glow-cyan)"
                 >
                   <animateMotion
@@ -240,20 +258,21 @@ export function TopologyCanvas({
               width="126"
               height="48"
               rx="11"
-              fill="rgba(15, 23, 42, 0.9)"
-              stroke="rgba(56, 189, 248, 0.32)"
+              fill={nodeFill}
+              stroke={nodeStroke}
+              strokeWidth="1.2"
             />
             <text
               x="12"
               y="21"
-              fill="#f1f5f9"
+              fill={nodeTitle}
               fontSize="11.5"
               fontWeight="600"
               fontFamily="Space Grotesk, sans-serif"
             >
               {v.title}
             </text>
-            <text x="12" y="37" fill="#94a3b8" fontSize="10">
+            <text x="12" y="37" fill={nodeSub} fontSize="10">
               {v.sub}
             </text>
           </g>
@@ -265,26 +284,29 @@ export function TopologyCanvas({
             width="105"
             height="94"
             rx="16"
-            fill="rgba(12, 22, 46, 0.96)"
+            fill={nodeFill}
             stroke="url(#gw-grad)"
             strokeWidth="2"
-            filter="url(#glow-cyan)"
           />
           <circle
             cx="52.5"
             cy="32"
             r="14"
-            fill="rgba(56, 189, 248, 0.14)"
-            stroke="#38bdf8"
+            fill={
+              isLight
+                ? "rgba(37, 99, 235, 0.1)"
+                : "rgba(56, 189, 248, 0.16)"
+            }
+            stroke="#2563eb"
             strokeWidth="1.5"
             strokeDasharray="4 3"
           />
-          <circle cx="52.5" cy="32" r="5" fill="#38bdf8" />
+          <circle cx="52.5" cy="32" r="5" fill="#2563eb" />
           <text
             x="52.5"
             y="64"
             textAnchor="middle"
-            fill="#ffffff"
+            fill={nodeTitle}
             fontSize="12"
             fontWeight="700"
             fontFamily="Space Grotesk, sans-serif"
@@ -295,7 +317,7 @@ export function TopologyCanvas({
             x="52.5"
             y="80"
             textAnchor="middle"
-            fill="#38bdf8"
+            fill={isLight ? "#2563eb" : "#38bdf8"}
             fontSize="10"
             fontFamily="JetBrains Mono, monospace"
           >
@@ -303,19 +325,22 @@ export function TopologyCanvas({
           </text>
         </g>
 
-        {/* 3 Edge PoP Nodes (Click to inspect) */}
+        {/* 3 Edge PoP Nodes */}
         {edges.map((edge) => {
-          const pos = EDGE_POSITIONS[edge.edge_id] || { y: 165, label: edge.region };
+          const pos = EDGE_POSITIONS[edge.edge_id] || {
+            y: 165,
+            label: edge.region,
+          };
           const healthy = edge.status === "healthy";
           const isSelected = selectedEdge === edge.edge_id;
           const isPulseTarget = activeEdgeId === edge.edge_id;
           const strokeColor = !healthy
-            ? "#ef4444"
+            ? "#e11d48"
             : isPulseTarget
               ? pulseColor
               : isSelected
-                ? "#38bdf8"
-                : "rgba(94, 134, 194, 0.45)";
+                ? "#2563eb"
+                : nodeStroke;
 
           return (
             <g
@@ -328,21 +353,20 @@ export function TopologyCanvas({
                 width="134"
                 height="56"
                 rx="13"
-                fill="rgba(13, 24, 48, 0.94)"
+                fill={nodeFill}
                 stroke={strokeColor}
                 strokeWidth={isPulseTarget || isSelected ? "2" : "1.2"}
-                filter={isPulseTarget ? "url(#glow-cyan)" : undefined}
               />
               <circle
                 cx="16"
                 cy="18"
                 r="5"
-                fill={healthy ? "#22c55e" : "#ef4444"}
+                fill={healthy ? "#10b981" : "#e11d48"}
               />
               <text
                 x="28"
                 y="22"
-                fill="#ffffff"
+                fill={nodeTitle}
                 fontSize="12"
                 fontWeight="700"
                 fontFamily="Space Grotesk, sans-serif"
@@ -352,7 +376,7 @@ export function TopologyCanvas({
               <text
                 x="14"
                 y="41"
-                fill="#94a3b8"
+                fill={nodeSub}
                 fontSize="10"
                 fontFamily="JetBrains Mono, monospace"
               >
@@ -368,10 +392,9 @@ export function TopologyCanvas({
             width="115"
             height="102"
             rx="16"
-            fill="rgba(17, 16, 40, 0.95)"
+            fill={nodeFill}
             stroke="url(#origin-grad)"
             strokeWidth="2"
-            filter="url(#glow-cyan)"
           />
           <circle
             cx="57.5"
@@ -379,23 +402,25 @@ export function TopologyCanvas({
             r="14"
             fill={
               originOutage
-                ? "rgba(239, 68, 68, 0.22)"
-                : "rgba(167, 139, 250, 0.2)"
+                ? "rgba(225, 29, 72, 0.16)"
+                : isLight
+                  ? "rgba(79, 70, 229, 0.1)"
+                  : "rgba(96, 165, 250, 0.18)"
             }
-            stroke={originOutage ? "#ef4444" : "#a78bfa"}
+            stroke={originOutage ? "#e11d48" : "#4f46e5"}
             strokeWidth="1.5"
           />
           <circle
             cx="57.5"
             cy="34"
             r="6"
-            fill={originOutage ? "#ef4444" : "#a78bfa"}
+            fill={originOutage ? "#e11d48" : "#4f46e5"}
           />
           <text
             x="57.5"
             y="67"
             textAnchor="middle"
-            fill="#ffffff"
+            fill={nodeTitle}
             fontSize="12.5"
             fontWeight="700"
             fontFamily="Space Grotesk, sans-serif"
@@ -406,7 +431,7 @@ export function TopologyCanvas({
             x="57.5"
             y="84"
             textAnchor="middle"
-            fill={originOutage ? "#fca5a5" : "#c4b5fd"}
+            fill={originOutage ? "#e11d48" : isLight ? "#4f46e5" : "#93c5fd"}
             fontSize="10"
             fontFamily="JetBrains Mono, monospace"
           >
@@ -425,7 +450,7 @@ export function TopologyCanvas({
           marginTop: 8,
           padding: "0 6px",
           fontSize: "0.78rem",
-          color: "var(--muted)",
+          color: "var(--text-soft)",
         }}
       >
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
@@ -434,7 +459,7 @@ export function TopologyCanvas({
             Revalidated (Origin untouched)
           </span>
           <span>
-            <strong style={{ color: "var(--violet)" }}>●</strong> Cache MISS
+            <strong style={{ color: "var(--indigo)" }}>●</strong> Cache MISS
             (Fetched from Origin)
           </span>
           <span>
@@ -449,7 +474,7 @@ export function TopologyCanvas({
         <span>
           {activePacket
             ? `Last Flow: ${activePacket.clientRegion} → ${activePacket.edgeId} (${activePacket.cacheStatus})`
-            : "Click any Edge PoP or send a request below to watch live packet flow"}
+            : "Click any Edge PoP or send a request to watch live packet flow"}
         </span>
       </div>
     </div>
