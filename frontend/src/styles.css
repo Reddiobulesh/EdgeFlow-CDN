@@ -7,20 +7,20 @@
   --bg-subtle: #f8fafc;
   --bg-input: #ffffff;
   --nav-bg: rgba(255, 255, 255, 0.88);
-  --border: rgba(15, 23, 42, 0.1);
-  --border-bright: rgba(37, 99, 235, 0.45);
+  --border: rgba(15, 23, 42, 0.11);
+  --border-bright: rgba(37, 99, 235, 0.48);
   --text: #0f172a;
-  --text-soft: #334155;
-  --muted: #64748b;
-  --primary: #2563eb;
+  --text-soft: #1e293b;
+  --muted: #334155;
+  --primary: #1d4ed8;
   --primary-soft: rgba(37, 99, 235, 0.1);
-  --emerald: #059669;
+  --emerald: #047857;
   --emerald-soft: rgba(5, 150, 105, 0.12);
-  --indigo: #4f46e5;
-  --indigo-soft: rgba(79, 70, 229, 0.11);
-  --amber: #d97706;
-  --amber-soft: rgba(217, 119, 6, 0.12);
-  --crimson: #e11d48;
+  --indigo: #6d28d9;
+  --indigo-soft: rgba(109, 40, 217, 0.11);
+  --amber: #b45309;
+  --amber-soft: rgba(217, 119, 6, 0.13);
+  --crimson: #be123c;
   --crimson-soft: rgba(225, 29, 72, 0.11);
   --shadow-sm: 0 4px 16px rgba(15, 23, 42, 0.05);
   --shadow-md: 0 12px 32px rgba(15, 23, 42, 0.08);
@@ -341,10 +341,20 @@ body {
 .hero-title {
   margin: 0 0 10px;
   font-family: var(--font-display);
-  font-size: clamp(1.75rem, 2.8vw, 2.4rem);
+  font-size: clamp(1.8rem, 2.9vw, 2.45rem);
   font-weight: 700;
   letter-spacing: -0.03em;
-  color: var(--text);
+  background: linear-gradient(115deg, #1e3a8a 0%, #2563eb 45%, #059669 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+[data-theme="dark"] .hero-title {
+  background: linear-gradient(115deg, #ffffff 0%, #7dd3fc 50%, #34d399 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 .hero-subtitle {
@@ -1313,4 +1323,145 @@ tr:hover td {
   border-radius: 50%;
   border: 2px solid var(--emerald);
   animation: radarRipple 1.8s ease-out infinite;
+}
+
+/* Animated Background Photo Depth Layer */
+.ambient-photo {
+  position: absolute;
+  inset: -4%;
+  background: url("/images/hero-network.jpg") center / cover no-repeat;
+  filter: blur(2px) saturate(1.2);
+  animation: kenBurnsSlow 26s ease-in-out infinite;
+  opacity: 0.08;
+}
+
+[data-theme="dark"] .ambient-photo {
+  opacity: 0.2;
+}
+
+/* Interactive Circle Donut Chart & Timeline Graph */
+.donut-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+}
+
+.donut-svg-wrap {
+  width: 220px;
+  height: 220px;
+  flex-shrink: 0;
+  margin: 0 auto;
+}
+
+.donut-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.donut-details {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.slice-spotlight {
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--bg-subtle);
+  border: 2px solid var(--border-bright);
+  box-shadow: var(--shadow-sm);
+  animation: slideFadeIn 0.25s ease-out;
+}
+
+.spotlight-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 8px 0;
+}
+
+.spotlight-num {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.spotlight-lbl {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.spotlight-desc {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  color: var(--text-soft);
+}
+
+.donut-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.legend-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.legend-pill:hover {
+  transform: translateY(-1px);
+  border-color: var(--primary);
+}
+
+.legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.timeline-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* Regional Race Comparison Cards */
+.race-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.race-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  animation: slideFadeIn 0.25s ease-out;
+}
+
+/* Highlighted matching table rows when pie slice is selected */
+tr.row-highlighted td {
+  background: var(--primary-soft);
+  font-weight: 600;
 }

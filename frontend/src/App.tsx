@@ -3,6 +3,7 @@ import {
   BarChart3,
   Clock,
   Code2,
+  Copy,
   Database,
   Download,
   Eye,
@@ -16,6 +17,7 @@ import {
   Layers,
   Lock,
   Moon,
+  PieChart,
   Play,
   RefreshCw,
   Server,
@@ -24,6 +26,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  TrendingUp,
   Upload,
   Zap,
 } from "lucide-react";
@@ -32,6 +35,7 @@ import {
   ClusterHealth,
   EdgeCacheSnapshot,
   FetchSimulationResult,
+  GATEWAY_URL,
   OriginAsset,
   PurgeLogItem,
   RequestLogItem,
@@ -50,6 +54,10 @@ import {
   simulateOriginFault,
   updateAssetCacheControl,
 } from "./api";
+import {
+  InteractiveDonutChart,
+  LatencyTimelineChart,
+} from "./components/AnalyticsCharts";
 import { ParticleField } from "./components/ParticleField";
 import { PacketPulse, TopologyCanvas } from "./components/TopologyCanvas";
 
@@ -99,18 +107,18 @@ function formatBytes(bytes: number): string {
 
 function AssetIcon({ path }: { path: string }) {
   if (path.endsWith(".svg") || path.endsWith(".png")) {
-    return <FileImage size={14} color="#2563eb" />;
+    return <FileImage size={14} color="var(--primary)" />;
   }
   if (path.endsWith(".json")) {
-    return <FileJson size={14} color="#d97706" />;
+    return <FileJson size={14} color="var(--amber)" />;
   }
   if (path.endsWith(".html") || path.endsWith(".css") || path.endsWith(".js")) {
-    return <FileCode2 size={14} color="#4f46e5" />;
+    return <FileCode2 size={14} color="var(--indigo)" />;
   }
   if (path.includes("private")) {
-    return <Lock size={14} color="#e11d48" />;
+    return <Lock size={14} color="var(--crimson)" />;
   }
-  return <FileText size={14} color="#059669" />;
+  return <FileText size={14} color="var(--emerald)" />;
 }
 
 function RingGauge({
@@ -209,10 +217,15 @@ export default function App() {
   const [previewMode, setPreviewMode] = useState<"visual" | "raw">("visual");
   const [simResult, setSimResult] = useState<FetchSimulationResult | null>(null);
   const [burstSummary, setBurstSummary] = useState<string | null>(null);
+  const [raceResults, setRaceResults] = useState<
+    { region: string; result: FetchSimulationResult }[]
+  >([]);
   const [activePacket, setActivePacket] = useState<PacketPulse | null>(null);
 
   // Caches & Purge state
   const [prefixPurge, setPrefixPurge] = useState("styles/");
+  const [cacheSearch, setCacheSearch] = useState("");
+  const [cacheSort, setCacheSort] = useState<"hits" | "size" | "ttl">("hits");
 
   // Origin Asset Editor state
   const [editPath, setEditPath] = useState("docs/guide.txt");
@@ -223,8 +236,9 @@ export default function App() {
     "public, max-age=15, stale-if-error=300"
   );
 
-  // Analytics filter
+  // Analytics filter / Pie Slice Selection
   const [logFilter, setLogFilter] = useState("ALL");
+  const [selectedPieSlice, setSelectedPieSlice] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -260,7 +274,7 @@ export default function App() {
         getOriginAssets().catch(() => ({ assets: [] })),
         getOriginStats().catch(() => null),
         getAnalyticsSummary(),
-        getRecentRequests(50),
+        getRecentRequests(60),
         getRecentPurges(15),
       ]);
       setHealth(h);
@@ -352,6 +366,28 @@ export default function App() {
       await refreshAll();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Burst failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRegionRace = async () => {
+    setBusy(true);
+    try {
+      const regions = ["us-east", "eu-west", "ap-south"];
+      const raced = await Promise.all(
+        regions.map(async (region) => ({
+          region,
+          result: await simulateClientFetch(simPath, region, "GET"),
+        }))
+      );
+      setRaceResults(raced);
+      setSimResult(raced[0].result);
+      emitPacket(raced[0].result, raced[0].region);
+      showToast(`Raced ${simPath} across all 3 global PoPs!`);
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Region race failed");
     } finally {
       setBusy(false);
     }
@@ -502,7 +538,42 @@ export default function App() {
     showToast("Exported Gateway request logs as JSON");
   };
 
+  const handleExportLogsCsv = () => {
+    const header =
+      "id,timestamp,method,file_path,client_region,edge_id,cache_status,status_code,latency_ms,origin_contacted\n";
+    const rows = recentRequests
+      .map(
+        (r) =>
+          `${r.id},${r.timestamp},${r.method},"${r.file_path}",${r.client_region},${r.edge_id},${r.cache_status},${r.status_code},${r.latency_ms},${r.origin_contacted}`
+      )
+      .join("\n");
+    const blob = new Blob([header + rows], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `edgeflow-requests-${Date.now()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("Exported Gateway request logs as CSV");
+  };
+
+  const handlePieSelect = (status: string | null) => {
+    setSelectedPieSlice(status);
+    setLogFilter(status || "ALL");
+  };
+
   const activeEdgeCache = edgeCaches.find((e) => e.edge_id === selectedEdgeTab);
+  const filteredEdgeEntries = (activeEdgeCache?.entries || [])
+    .filter((e) =>
+      e.file_path.toLowerCase().includes(cacheSearch.trim().toLowerCase())
+    )
+    .sort((a, b) => {
+      if (cacheSort === "size") return b.size_bytes - a.size_bytes;
+      if (cacheSort === "ttl")
+        return b.ttl_remaining_sec - a.ttl_remaining_sec;
+      return b.hit_count - a.hit_count;
+    });
+
   const isOriginDown = Boolean(originStats?.simulated_outage);
   const healthyEdgesCount = (health?.edges || []).filter(
     (e) => e.status === "healthy"
@@ -528,10 +599,22 @@ export default function App() {
     ...(summary?.by_edge || []).map((e) => e.requests)
   );
 
+  const effectiveFilter = selectedPieSlice || logFilter;
   const filteredRequests =
-    logFilter === "ALL"
+    effectiveFilter === "ALL"
       ? recentRequests
-      : recentRequests.filter((r) => r.cache_status === logFilter);
+      : recentRequests.filter((r) => r.cache_status === effectiveFilter);
+
+  const curlCommand = [
+    "curl.exe -i",
+    simMethod === "HEAD" ? "-I" : "",
+    simRegion !== "auto" ? `-H "X-Client-Region: ${simRegion}"` : "",
+    simIfNoneMatch ? `-H "If-None-Match: ${simIfNoneMatch}"` : "",
+    simRange ? `-H "Range: ${simRange}"` : "",
+    `${GATEWAY_URL}/files/${simPath.replace(/^\/+/, "")}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 
   const pageIcon = (id: PageId) => {
     if (id === "overview") return <Globe size={15} />;
@@ -544,6 +627,7 @@ export default function App() {
   return (
     <>
       <div className="ambient-backdrop">
+        <div className="ambient-photo" />
         <div className="ambient-grid" />
         <div className="aurora-orb orb-1" />
         <div className="aurora-orb orb-2" />
@@ -553,7 +637,7 @@ export default function App() {
 
       {toastMsg && <div className="toast-banner">{toastMsg}</div>}
 
-      {/* Sticky Top Header Navigation */}
+      {/* Sticky Real-Time Header Navigation */}
       <header className="top-navbar">
         <div className="navbar-inner">
           <div className="nav-brand" onClick={() => navigate("overview")}>
@@ -670,6 +754,12 @@ export default function App() {
                     >
                       <Zap size={14} /> Open Request Lab
                     </button>
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => navigate("analytics")}
+                    >
+                      <PieChart size={14} /> Open Analytics Graphs
+                    </button>
                   </div>
                 </div>
 
@@ -694,7 +784,9 @@ export default function App() {
                     >
                       Global Edge Mesh
                     </div>
-                    <div style={{ fontSize: "0.8rem", color: "var(--text-soft)" }}>
+                    <div
+                      style={{ fontSize: "0.8rem", color: "var(--text-soft)" }}
+                    >
                       Deterministic HRW routing with automatic circuit-breaker
                       failover.
                     </div>
@@ -707,19 +799,36 @@ export default function App() {
             <div className="live-ticker-bar">
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <span className="radar-badge">
-                  <span className={`live-dot ${isOriginDown ? "danger" : ""}`} />
+                  <span
+                    className={`live-dot ${isOriginDown ? "danger" : ""}`}
+                  />
                 </span>
                 <strong>Live Stream:</strong>
                 {recentRequests.length > 0 ? (
                   <span>
-                    Latest <span className="mono hl-cyan">{recentRequests[0].file_path}</span>{" "}
-                    routed via <span className="mono hl-violet">{recentRequests[0].edge_id}</span>{" "}
-                    (<span className="hl-emerald">{recentRequests[0].cache_status}</span> ·{" "}
-                    <span className="hl-gold">{recentRequests[0].latency_ms}ms</span>)
+                    Latest{" "}
+                    <span className="mono hl-cyan">
+                      {recentRequests[0].file_path}
+                    </span>{" "}
+                    routed via{" "}
+                    <span className="mono hl-violet">
+                      {recentRequests[0].edge_id}
+                    </span>{" "}
+                    (
+                    <span className="hl-emerald">
+                      {recentRequests[0].cache_status}
+                    </span>{" "}
+                    ·{" "}
+                    <span className="hl-gold">
+                      {recentRequests[0].latency_ms}ms
+                    </span>
+                    )
                   </span>
                 ) : (
                   <span style={{ color: "var(--text-soft)" }}>
-                    Ready — click <span className="hl-emerald">Live Flow Tour</span> to watch packets animate in real time.
+                    Ready — click{" "}
+                    <span className="hl-emerald">Live Flow Tour</span> to watch
+                    packets animate in real time.
                   </span>
                 )}
               </div>
@@ -901,7 +1010,9 @@ export default function App() {
 
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   {(summary?.by_status || []).length === 0 ? (
-                    <span style={{ fontSize: "0.82rem", color: "var(--text-soft)" }}>
+                    <span
+                      style={{ fontSize: "0.82rem", color: "var(--text-soft)" }}
+                    >
                       Click <span className="hl-emerald">Live Flow Tour</span>{" "}
                       above to stream live packets.
                     </span>
@@ -981,11 +1092,6 @@ export default function App() {
                     <div
                       key={edge.edge_id}
                       className={`node-card ${isSelected ? "selected" : ""}`}
-                      style={{ cursor: "pointer" }}
-                      onClick={() => {
-                        setSelectedEdgeTab(edge.edge_id);
-                        navigate("caches");
-                      }}
                     >
                       <div className="node-visual-header">
                         <img
@@ -1044,11 +1150,14 @@ export default function App() {
                       </div>
                       <div className="stat-row">
                         <span>
-                          Hits: <strong className="hl-emerald">{m.hits ?? 0}</strong>
+                          Hits:{" "}
+                          <strong className="hl-emerald">{m.hits ?? 0}</strong>
                         </span>
                         <span>
                           Misses:{" "}
-                          <strong className="hl-violet">{m.misses ?? 0}</strong>
+                          <strong className="hl-violet">
+                            {m.misses ?? 0}
+                          </strong>
                         </span>
                         <span>
                           304s:{" "}
@@ -1061,6 +1170,35 @@ export default function App() {
                         <span>Coalesced: {m.coalesced_hits ?? 0}</span>
                         <span>Stale: {m.stale_served ?? 0}</span>
                         <span>Evicted: {m.evictions ?? 0}</span>
+                      </div>
+
+                      <div
+                        style={{
+                          display: "flex",
+                          gap: 6,
+                          marginTop: 12,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <button
+                          className="btn btn-primary"
+                          style={{ padding: "5px 10px", fontSize: "0.76rem" }}
+                          onClick={() =>
+                            handleSingleFetch("index.html", edge.region)
+                          }
+                        >
+                          Warm Edge
+                        </button>
+                        <button
+                          className="btn"
+                          style={{ padding: "5px 10px", fontSize: "0.76rem" }}
+                          onClick={() => {
+                            setSelectedEdgeTab(edge.edge_id);
+                            navigate("caches");
+                          }}
+                        >
+                          Inspect SQLite
+                        </button>
                       </div>
                     </div>
                   );
@@ -1079,7 +1217,7 @@ export default function App() {
                   <span className="title-icon-box">
                     <Zap size={17} />
                   </span>
-                  Interactive Client Request Lab & Visual Preview
+                  Interactive Client Request Lab & Regional Race
                 </h2>
                 <button
                   className="btn btn-emerald"
@@ -1120,7 +1258,7 @@ export default function App() {
                   }`}
                   onClick={() => setSimPath("missing-404.png")}
                 >
-                  <ShieldAlert size={14} color="#e11d48" />
+                  <ShieldAlert size={14} color="var(--crimson)" />
                   missing-404.png (Negative Cache)
                 </button>
               </div>
@@ -1199,6 +1337,13 @@ export default function App() {
                   <Flame size={15} /> Burst 20 Concurrent
                 </button>
                 <button
+                  className="btn btn-emerald"
+                  disabled={busy}
+                  onClick={handleRegionRace}
+                >
+                  <Globe size={15} /> Race All 3 Regions
+                </button>
+                <button
                   className="btn"
                   onClick={() => setSimRange(simRange ? "" : "bytes=0-60")}
                 >
@@ -1206,7 +1351,7 @@ export default function App() {
                 </button>
                 {simResult?.etag && (
                   <button
-                    className="btn btn-emerald"
+                    className="btn"
                     onClick={() => setSimIfNoneMatch(simResult.etag)}
                   >
                     Use Last ETag
@@ -1222,6 +1367,33 @@ export default function App() {
                 )}
               </div>
 
+              {/* Copyable cURL CLI Snippet */}
+              <div
+                className="result-card"
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  gap: 10,
+                  padding: "10px 14px",
+                  marginBottom: 12,
+                }}
+              >
+                <code className="mono" style={{ fontSize: "0.78rem", color: "var(--text)" }}>
+                  {curlCommand}
+                </code>
+                <button
+                  className="btn"
+                  style={{ padding: "5px 10px", fontSize: "0.75rem" }}
+                  onClick={() => {
+                    navigator.clipboard?.writeText(curlCommand);
+                    showToast("Copied curl command to clipboard");
+                  }}
+                >
+                  <Copy size={13} /> Copy
+                </button>
+              </div>
+
               {burstSummary && (
                 <div
                   className="badge badge-blue"
@@ -1232,6 +1404,32 @@ export default function App() {
                   }}
                 >
                   {burstSummary}
+                </div>
+              )}
+
+              {raceResults.length > 0 && (
+                <div className="race-grid">
+                  {raceResults.map(({ region, result }) => (
+                    <div className="race-card" key={region}>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          marginBottom: 6,
+                        }}
+                      >
+                        <strong className="mono hl-cyan">{region}</strong>
+                        <span className={statusBadgeClass(result.cacheStatus)}>
+                          {result.cacheStatus}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "0.8rem", color: "var(--text-soft)" }}>
+                        Edge: <strong className="hl-violet">{result.routedEdge}</strong> ·{" "}
+                        Latency: <strong className="hl-emerald">{result.latencyMs}ms</strong>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
 
@@ -1372,7 +1570,30 @@ export default function App() {
               </div>
 
               <div className="form-row" style={{ alignItems: "flex-end" }}>
-                <div className="form-col" style={{ maxWidth: 340 }}>
+                <div className="form-col">
+                  <label>Search Cached Objects</label>
+                  <input
+                    className="input mono"
+                    value={cacheSearch}
+                    onChange={(e) => setCacheSearch(e.target.value)}
+                    placeholder="Filter by file path..."
+                  />
+                </div>
+                <div className="form-col" style={{ maxWidth: 180 }}>
+                  <label>Sort Entries By</label>
+                  <select
+                    className="select"
+                    value={cacheSort}
+                    onChange={(e) =>
+                      setCacheSort(e.target.value as "hits" | "size" | "ttl")
+                    }
+                  >
+                    <option value="hits">Most Hits</option>
+                    <option value="size">Largest Size</option>
+                    <option value="ttl">TTL Remaining</option>
+                  </select>
+                </div>
+                <div className="form-col">
                   <label>Purge by Prefix Wildcard (All Edges)</label>
                   <input
                     className="input mono"
@@ -1386,14 +1607,14 @@ export default function App() {
                   disabled={busy || !prefixPurge.trim()}
                   onClick={() => handlePurge({ prefix: prefixPurge.trim() })}
                 >
-                  <Trash2 size={15} /> Purge Prefix Across Cluster
+                  <Trash2 size={15} /> Purge Prefix
                 </button>
                 <button
                   className="btn btn-danger"
                   disabled={busy}
                   onClick={() => handlePurge({ purge_all: true })}
                 >
-                  <Trash2 size={15} /> Purge Entire CDN Cache
+                  <Trash2 size={15} /> Purge All
                 </button>
               </div>
 
@@ -1412,12 +1633,11 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {!activeEdgeCache ||
-                    activeEdgeCache.entries.length === 0 ? (
+                    {filteredEdgeEntries.length === 0 ? (
                       <tr>
                         <td colSpan={8} style={{ color: "var(--text-soft)" }}>
-                          No entries cached on{" "}
-                          <span className="hl-cyan">{selectedEdgeTab}</span> yet.
+                          No matching entries cached on{" "}
+                          <span className="hl-cyan">{selectedEdgeTab}</span>.
                           Visit{" "}
                           <span
                             className="hl-emerald"
@@ -1430,7 +1650,7 @@ export default function App() {
                         </td>
                       </tr>
                     ) : (
-                      activeEdgeCache.entries.map((entry) => (
+                      filteredEdgeEntries.map((entry) => (
                         <tr key={entry.file_path}>
                           <td className="mono hl-cyan">{entry.file_path}</td>
                           <td>
@@ -1565,6 +1785,17 @@ export default function App() {
                   </span>
                   Origin Vault, Chaos Controls & Asset Manager
                 </h2>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <span className="badge badge-blue">
+                    Requests: {originStats?.requests_total ?? 0}
+                  </span>
+                  <span className="badge badge-green">
+                    304 Saved: {originStats?.not_modified_304 ?? 0}
+                  </span>
+                  <span className="badge badge-purple">
+                    Served: {formatBytes(originStats?.bytes_served ?? 0)}
+                  </span>
+                </div>
               </div>
 
               <div
@@ -1593,26 +1824,47 @@ export default function App() {
                     >
                       Origin Vault & Fault Injection
                     </strong>
-                    <div style={{ fontSize: "0.82rem", color: "var(--text-soft)" }}>
+                    <div
+                      style={{ fontSize: "0.82rem", color: "var(--text-soft)" }}
+                    >
                       Inject <span className="hl-gold">503 Outages</span> or{" "}
-                      <span className="hl-cyan">Latency Delays</span> to prove
-                      Edge resilience live
+                      <span className="hl-cyan">Latency Delays</span> (
+                      {originStats?.simulated_delay_ms ?? 0}ms) to prove Edge
+                      resilience live
                     </div>
                   </div>
                 </div>
 
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <select
-                    className="select"
-                    value={originStats?.simulated_delay_ms ?? 0}
-                    onChange={(e) =>
-                      handleSetOriginDelay(Number(e.target.value))
-                    }
+                <div
+                  style={{
+                    display: "flex",
+                    gap: 12,
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                  }}
+                >
+                  <label
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      fontSize: "0.8rem",
+                      fontWeight: 600,
+                      color: "var(--text)",
+                    }}
                   >
-                    <option value={0}>Origin Delay: 0ms</option>
-                    <option value={400}>Origin Delay: 400ms</option>
-                    <option value={1200}>Origin Delay: 1200ms</option>
-                  </select>
+                    Delay: {originStats?.simulated_delay_ms ?? 0}ms
+                    <input
+                      type="range"
+                      min={0}
+                      max={1500}
+                      step={100}
+                      value={originStats?.simulated_delay_ms ?? 0}
+                      onChange={(e) =>
+                        handleSetOriginDelay(Number(e.target.value))
+                      }
+                    />
+                  </label>
                   <button
                     className={
                       isOriginDown ? "btn btn-emerald" : "btn btn-danger"
@@ -1625,6 +1877,44 @@ export default function App() {
                       : "Simulate Origin Outage (503)"}
                   </button>
                 </div>
+              </div>
+
+              <div className="asset-pill-grid">
+                <button
+                  type="button"
+                  className="asset-pill"
+                  onClick={() => {
+                    setEditPath("pages/promo.html");
+                    setEditCacheControl("public, max-age=30, stale-if-error=300");
+                    setEditContent(
+                      "<html><body style='font-family:sans-serif;padding:24px;background:#0f172a;color:#fff'><h1>Spring Release</h1><p>Delivered via EdgeFlow CDN</p></body></html>"
+                    );
+                  }}
+                >
+                  Preset: Promo HTML
+                </button>
+                <button
+                  type="button"
+                  className="asset-pill"
+                  onClick={() => {
+                    setEditPath("config/feature.json");
+                    setEditCacheControl("public, max-age=5, stale-if-error=120");
+                    setEditContent('{"betaBanner": true, "rolloutPct": 100}\n');
+                  }}
+                >
+                  Preset: Short-TTL JSON
+                </button>
+                <button
+                  type="button"
+                  className="asset-pill"
+                  onClick={() => {
+                    setEditPath("private/token.json");
+                    setEditCacheControl("no-store");
+                    setEditContent('{"token": "ephemeral-secret"}\n');
+                  }}
+                >
+                  Preset: Private no-store
+                </button>
               </div>
 
               <div className="form-row">
@@ -1730,6 +2020,22 @@ export default function App() {
                                 padding: "4px 9px",
                                 fontSize: "0.75rem",
                               }}
+                              onClick={() => {
+                                setEditPath(asset.file_path);
+                                setEditCacheControl(asset.cache_control);
+                                showToast(
+                                  `Loaded ${asset.file_path} path & Cache-Control into editor`
+                                );
+                              }}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              className="btn"
+                              style={{
+                                padding: "4px 9px",
+                                fontSize: "0.75rem",
+                              }}
                               onClick={() =>
                                 handleQuickUpdateTTL(
                                   asset.file_path,
@@ -1773,9 +2079,44 @@ export default function App() {
           </div>
         )}
 
-        {/* PAGE 5: LIVE ANALYTICS & AUDIT STREAM */}
+        {/* PAGE 5: LIVE ANALYTICS, INTERACTIVE CIRCLE PIE CHART & GRAPHS */}
         {activePage === "analytics" && (
           <div className="page-stage">
+            <div className="grid-2">
+              {/* Interactive Clickable Circle Formation Pie Chart */}
+              <section className="panel">
+                <div className="panel-header">
+                  <h2 className="panel-title">
+                    <span className="title-icon-box">
+                      <PieChart size={17} />
+                    </span>
+                    Interactive Cache Distribution (Click Any Pie Slice)
+                  </h2>
+                </div>
+                <InteractiveDonutChart
+                  summary={summary}
+                  selectedSlice={selectedPieSlice}
+                  onSelectSlice={handlePieSelect}
+                />
+              </section>
+
+              {/* Real-Time Latency Timeline Area Graph */}
+              <section className="panel">
+                <div className="panel-header">
+                  <h2 className="panel-title">
+                    <span className="title-icon-box">
+                      <TrendingUp size={17} />
+                    </span>
+                    Live Latency Timeline Graph (Last 30 Requests)
+                  </h2>
+                  <span className="badge badge-green">
+                    Avg {summary?.avg_latency_ms ?? 0} ms
+                  </span>
+                </div>
+                <LatencyTimelineChart requests={recentRequests} />
+              </section>
+            </div>
+
             <div className="grid-2">
               <section className="panel">
                 <div className="panel-header">
@@ -1865,6 +2206,11 @@ export default function App() {
                     <Database size={17} />
                   </span>
                   Gateway Request Audit Stream (SQLite)
+                  {selectedPieSlice && (
+                    <span className="badge badge-blue">
+                      Filtered by Pie: {selectedPieSlice}
+                    </span>
+                  )}
                 </h2>
                 <div
                   style={{
@@ -1876,11 +2222,17 @@ export default function App() {
                 >
                   <select
                     className="select"
-                    value={logFilter}
-                    onChange={(e) => setLogFilter(e.target.value)}
+                    value={effectiveFilter}
+                    onChange={(e) => {
+                      setSelectedPieSlice(
+                        e.target.value === "ALL" ? null : e.target.value
+                      );
+                      setLogFilter(e.target.value);
+                    }}
                   >
                     <option value="ALL">All Statuses</option>
                     <option value="HIT">HIT</option>
+                    <option value="HIT-COALESCED">HIT-COALESCED</option>
                     <option value="MISS">MISS</option>
                     <option value="REVALIDATED">REVALIDATED</option>
                     <option value="STALE">STALE</option>
@@ -1891,12 +2243,20 @@ export default function App() {
                     className="btn btn-primary"
                     onClick={handleExportLogsJson}
                   >
-                    <Download size={14} /> Export JSON
+                    <Download size={14} /> JSON
+                  </button>
+                  <button
+                    className="btn btn-emerald"
+                    onClick={handleExportLogsCsv}
+                  >
+                    <Download size={14} /> CSV
                   </button>
                   <button
                     className="btn btn-danger"
                     onClick={async () => {
                       await clearAnalytics(adminKey);
+                      setSelectedPieSlice(null);
+                      setLogFilter("ALL");
                       showToast("Gateway audit log cleared");
                       await refreshAll();
                     }}
@@ -1930,7 +2290,14 @@ export default function App() {
                       </tr>
                     ) : (
                       filteredRequests.map((req) => (
-                        <tr key={req.id}>
+                        <tr
+                          key={req.id}
+                          className={
+                            selectedPieSlice === req.cache_status
+                              ? "row-highlighted"
+                              : undefined
+                          }
+                        >
                           <td>
                             {new Date(req.timestamp * 1000).toLocaleTimeString()}
                           </td>
