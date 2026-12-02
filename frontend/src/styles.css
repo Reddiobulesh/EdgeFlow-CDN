@@ -34,31 +34,31 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #090e1a;
-  --bg-elevated: rgba(17, 24, 39, 0.86);
-  --bg-card: rgba(22, 31, 50, 0.85);
-  --bg-subtle: rgba(15, 23, 42, 0.72);
-  --bg-input: #0b1222;
-  --nav-bg: rgba(9, 14, 26, 0.86);
-  --border: rgba(148, 163, 184, 0.18);
-  --border-bright: rgba(56, 189, 248, 0.5);
-  --text: #f8fafc;
-  --text-soft: #cbd5e1;
-  --muted: #94a3b8;
-  --primary: #38bdf8;
-  --primary-soft: rgba(56, 189, 248, 0.16);
-  --emerald: #10b981;
-  --emerald-soft: rgba(16, 185, 129, 0.18);
-  --indigo: #818cf8;
-  --indigo-soft: rgba(129, 140, 248, 0.18);
-  --amber: #f59e0b;
-  --amber-soft: rgba(245, 158, 11, 0.18);
-  --crimson: #f43f5e;
-  --crimson-soft: rgba(244, 63, 94, 0.2);
-  --shadow-sm: 0 6px 20px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.45);
-  --code-bg: #060a14;
-  --code-text: #f1f5f9;
+  --bg: #070b14;
+  --bg-elevated: rgba(13, 20, 36, 0.84);
+  --bg-card: rgba(19, 28, 48, 0.84);
+  --bg-subtle: rgba(12, 18, 34, 0.78);
+  --bg-input: #090f1d;
+  --nav-bg: rgba(7, 11, 20, 0.88);
+  --border: rgba(148, 163, 184, 0.22);
+  --border-bright: rgba(56, 189, 248, 0.55);
+  --text: #ffffff;
+  --text-soft: #f1f5f9;
+  --muted: #cbd5e1;
+  --primary: #7dd3fc;
+  --primary-soft: rgba(56, 189, 248, 0.18);
+  --emerald: #6ee7b7;
+  --emerald-soft: rgba(16, 185, 129, 0.2);
+  --indigo: #c7d2fe;
+  --indigo-soft: rgba(99, 102, 241, 0.22);
+  --amber: #fde68a;
+  --amber-soft: rgba(245, 158, 11, 0.2);
+  --crimson: #fda4af;
+  --crimson-soft: rgba(244, 63, 94, 0.22);
+  --shadow-sm: 0 6px 20px rgba(0, 0, 0, 0.38);
+  --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.5);
+  --code-bg: #050912;
+  --code-text: #f8fafc;
 }
 
 * {
@@ -155,22 +155,79 @@ body {
   padding: 22px 24px 36px;
 }
 
-/* Text Highlight Helpers */
-.hl-cyan {
-  color: var(--primary);
-  font-weight: 700;
-}
-.hl-emerald {
-  color: var(--emerald);
-  font-weight: 700;
-}
-.hl-violet {
-  color: var(--indigo);
-  font-weight: 700;
-}
+/* Consistent High-Contrast Highlighted Text Pills */
+.hl-cyan,
+.hl-emerald,
+.hl-violet,
 .hl-gold {
-  color: var(--amber);
-  font-weight: 700;
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.hl-cyan {
+  color: #1e40af;
+  background: rgba(37, 99, 235, 0.11);
+  border: 1px solid rgba(37, 99, 235, 0.28);
+}
+
+.hl-emerald {
+  color: #065f46;
+  background: rgba(5, 150, 105, 0.12);
+  border: 1px solid rgba(5, 150, 105, 0.28);
+}
+
+.hl-violet {
+  color: #4338ca;
+  background: rgba(79, 70, 229, 0.11);
+  border: 1px solid rgba(79, 70, 229, 0.28);
+}
+
+.hl-gold {
+  color: #92400e;
+  background: rgba(217, 119, 6, 0.13);
+  border: 1px solid rgba(217, 119, 6, 0.3);
+}
+
+[data-theme="dark"] .hl-cyan {
+  color: #e0f2fe;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+}
+
+[data-theme="dark"] .hl-emerald {
+  color: #d1fae5;
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.38);
+}
+
+[data-theme="dark"] .hl-violet {
+  color: #e0e7ff;
+  background: rgba(99, 102, 241, 0.24);
+  border: 1px solid rgba(129, 140, 248, 0.45);
+}
+
+[data-theme="dark"] .hl-gold {
+  color: #fef3c7;
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+}
+
+/* Video Background Layer */
+.ambient-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.14;
+  filter: saturate(1.15);
+}
+
+[data-theme="dark"] .ambient-video {
+  opacity: 0.34;
 }
 
 /* Sticky Top Navigation Header */
@@ -358,10 +415,11 @@ body {
 }
 
 .hero-subtitle {
-  margin: 0 0 16px;
-  max-width: 640px;
+  margin: 0 0 18px;
+  max-width: 680px;
   color: var(--text-soft);
   font-size: 0.96rem;
+  line-height: 1.85;
 }
 
 .hero-media-card {

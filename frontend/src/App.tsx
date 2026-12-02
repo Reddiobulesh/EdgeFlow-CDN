@@ -768,7 +768,16 @@ export default function App() {
   return (
     <>
       <div className="ambient-backdrop">
-        <div className="ambient-photo" />
+        <video
+          className="ambient-video"
+          autoPlay
+          loop
+          muted
+          playsInline
+          poster="/images/hero-network.jpg"
+        >
+          <source src="/videos/cdn-network.mp4" type="video/mp4" />
+        </video>
         <div className="ambient-grid" />
         <div className="aurora-orb orb-1" />
         <div className="aurora-orb orb-2" />
