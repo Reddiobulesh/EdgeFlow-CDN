@@ -284,7 +284,10 @@ export async function simulateClientFetch(
   ifNoneMatch = "",
   rangeHeader = ""
 ): Promise<FetchSimulationResult> {
-  const cleanPath = filePath.replace(/^\/+/, "");
+  const cleanPath = filePath.replace(/^\/+/, "").trim();
+  if (!cleanPath) {
+    throw new Error("Please enter an asset path (for example: index.html)");
+  }
   const headers: Record<string, string> = {};
   if (region && region !== "auto") {
     headers["X-Client-Region"] = region;
