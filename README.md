@@ -21,6 +21,20 @@ It orchestrates **5 live HTTP servers** on a single host—**1 Authoritative Ori
 
 ---
 
+## Technology Stack & Explanations
+
+| Layer | Technologies Used | Purpose in EdgeFlow CDN |
+| :--- | :--- | :--- |
+| **Backend & Concurrency** | **Python 3.13**, **FastAPI**, **Uvicorn (ASGI)**, **AsyncIO** | Powers all 5 independent CDN HTTP servers (`Origin`, `Gateway`, `Edge-1/2/3`) with non-blocking async request handling, per-key `asyncio.Lock` Singleflight coalescing, and clean REST endpoints. |
+| **Inter-Service Networking** | **HTTPX (Pooled AsyncClient)**, **Server-Sent Events (SSE)** | Reuses persistent connection pools for low-latency Gateway -> Edge -> Origin forwarding, background health probes, purge fan-out, and instant `< 20 ms` SSE live telemetry push (`/api/stream`). |
+| **Configuration & Security** | **Pydantic Settings**, **SHA-256 Streaming Hashing**, **X-Admin-Key** | Parameterizes the reusable Edge codebase via `EDGEFLOW_*` env vars, generates strong file `ETag`s in 64 KB chunks without memory spikes, and blocks path traversal attacks. |
+| **Database & Persistence** | **SQLite 3 (WAL + Unified Master DB)**, **DB Browser for SQLite**, **Atomic Disk I/O** | Persists Origin assets (`origin.db`), Edge LRU cache indexes (`cache.db`), Gateway audit logs (`gateway.db`), and a unified executive database (`edgeflow_cdn.db`) with atomic `.tmp` + `os.replace` writes. |
+| **Frontend & UI** | **React 18 (React.js)**, **TypeScript (TSX)**, **JavaScript**, **HTML5**, **CSS3**, **Vite**, **Lucide React** | Builds the responsive 5-page Control Plane with strict TypeScript types, Vite dev proxy (`/gw`, `/orig`), Light/Dark themes, mobile/tablet layouts, and 1-second isolated live clock updates. |
+| **Data Visualization & FX** | **HTML5 Canvas**, **SVG**, **CSS3 Keyframe Animations** | Drives the animated network topology & live packet flows, clickable Donut Pie Chart, Latency Timeline Area Graph, rolling KPI counters, and interactive cursor-reactive particle mesh. |
+| **Testing, Linting & Tooling** | **Pytest**, **Pytest-AsyncIO**, **Ruff**, **PowerShell**, **Git & GitHub** | Verifies correctness across 19 unit, integration, resilience, and live 5-process E2E tests, enforces Python code quality, and automates one-command local launch (`start.ps1`). |
+
+---
+
 ## Architecture
 
 ```text
