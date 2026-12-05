@@ -422,17 +422,71 @@ body {
   font-size: clamp(1.8rem, 2.9vw, 2.45rem);
   font-weight: 700;
   letter-spacing: -0.03em;
-  background: linear-gradient(115deg, #1e3a8a 0%, #2563eb 45%, #059669 100%);
+  background: linear-gradient(
+    115deg,
+    #1e3a8a 0%,
+    #2563eb 32%,
+    #0ea5e9 52%,
+    #059669 75%,
+    #1e3a8a 100%
+  );
+  background-size: 220% auto;
+  animation: heroGradientFlow 6.5s ease infinite;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 
 [data-theme="dark"] .hero-title {
-  background: linear-gradient(115deg, #ffffff 0%, #7dd3fc 50%, #34d399 100%);
+  background: linear-gradient(
+    115deg,
+    #ffffff 0%,
+    #7dd3fc 32%,
+    #38bdf8 52%,
+    #34d399 76%,
+    #ffffff 100%
+  );
+  background-size: 220% auto;
+  animation: heroGradientFlow 6.5s ease infinite;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+}
+
+@keyframes heroGradientFlow {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+.hero-laser-sweep {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    112deg,
+    transparent 34%,
+    rgba(56, 189, 248, 0.22) 48%,
+    rgba(16, 185, 129, 0.16) 52%,
+    transparent 64%
+  );
+  transform: translateX(-130%);
+  animation: heroLaserSweep 7.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+}
+
+@keyframes heroLaserSweep {
+  0%,
+  55% {
+    transform: translateX(-130%);
+  }
+  92%,
+  100% {
+    transform: translateX(130%);
+  }
 }
 
 .hero-subtitle {
@@ -1789,17 +1843,23 @@ tr.row-highlighted td {
   transform: translateY(0) scale(1);
 }
 
-/* Interactive Mouse Cursor Spotlight Glow on Panels & Cards */
+/* Interactive Mouse Cursor Spotlight Glow & Holographic FX on Panels & Cards */
 .panel::before,
-.kpi-card::before {
+.kpi-card::before,
+.node-card::before,
+.exec-pill-card::before,
+.exec-banner-card::before,
+.breakdown-card::before,
+.race-card::before {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
   background: radial-gradient(
-    420px circle at var(--mx, 50%) var(--my, 50%),
-    var(--primary-soft),
-    transparent 60%
+    440px circle at var(--mx, 50%) var(--my, 50%),
+    rgba(56, 189, 248, 0.16),
+    rgba(99, 102, 241, 0.08) 38%,
+    transparent 65%
   );
   opacity: 0;
   transition: opacity 0.28s ease;
@@ -1808,14 +1868,102 @@ tr.row-highlighted td {
 }
 
 .panel:hover::before,
-.kpi-card:hover::before {
+.kpi-card:hover::before,
+.node-card:hover::before,
+.exec-pill-card:hover::before,
+.exec-banner-card:hover::before,
+.breakdown-card:hover::before,
+.race-card:hover::before {
   opacity: 1;
 }
 
 .panel > *,
-.kpi-card > * {
+.kpi-card > *,
+.node-card > *,
+.exec-pill-card > *,
+.exec-banner-card > *,
+.breakdown-card > *,
+.race-card > * {
   position: relative;
   z-index: 1;
+}
+
+/* Live Telemetry Spectrum Equalizer Bars */
+.eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2.5px;
+  height: 14px;
+}
+
+.eq-bars > span {
+  width: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #38bdf8, #10b981);
+  animation: eqPulse 1.05s ease-in-out infinite;
+}
+
+.eq-bars > span:nth-child(1) {
+  height: 6px;
+  animation-delay: 0s;
+}
+
+.eq-bars > span:nth-child(2) {
+  height: 13px;
+  animation-delay: 0.18s;
+}
+
+.eq-bars > span:nth-child(3) {
+  height: 9px;
+  animation-delay: 0.36s;
+}
+
+.eq-bars > span:nth-child(4) {
+  height: 14px;
+  animation-delay: 0.54s;
+}
+
+@keyframes eqPulse {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+/* Holographic Edge Specular Sweep on KPI / Node / Exec Cards */
+.kpi-card::after,
+.exec-pill-card::after,
+.node-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    115deg,
+    transparent 28%,
+    rgba(255, 255, 255, 0.16) 50%,
+    transparent 72%
+  );
+  transform: translateX(-135%);
+  transition: transform 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.kpi-card:hover::after,
+.exec-pill-card:hover::after,
+.node-card:hover::after {
+  transform: translateX(135%);
+}
+
+.node-card,
+.exec-pill-card {
+  overflow: hidden;
 }
 
 /* Guided Offline Recovery Card */

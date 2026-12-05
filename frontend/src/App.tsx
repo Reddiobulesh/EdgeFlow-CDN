@@ -69,6 +69,7 @@ import {
   InteractiveDonutChart,
   LatencyTimelineChart,
 } from "./components/AnalyticsCharts";
+import { AnimatedNumber } from "./components/AnimatedNumber";
 import { ParticleField } from "./components/ParticleField";
 import { ScrollReveal } from "./components/ScrollReveal";
 import { PacketPulse, TopologyCanvas } from "./components/TopologyCanvas";
@@ -802,7 +803,9 @@ export default function App() {
 
   const handleSpotlightMove = (e: React.MouseEvent<HTMLElement>) => {
     const target = e.target as HTMLElement;
-    const card = target.closest(".panel, .kpi-card") as HTMLElement | null;
+    const card = target.closest(
+      ".panel, .kpi-card, .node-card, .exec-pill-card, .exec-banner-card, .breakdown-card, .race-card"
+    ) as HTMLElement | null;
     if (!card) return;
     const rect = card.getBoundingClientRect();
     card.style.setProperty("--mx", `${e.clientX - rect.left}px`);
@@ -940,6 +943,7 @@ export default function App() {
                   <source src="/videos/cdn-network.mp4" type="video/mp4" />
                 </video>
                 <div className="hero-video-scrim" />
+                <div className="hero-laser-sweep" />
               </div>
               <div className="hero-inner">
                 <div className="hero-copy">
@@ -1029,6 +1033,12 @@ export default function App() {
                     className={`live-dot ${isOriginDown ? "danger" : ""}`}
                   />
                 </span>
+                <span className="eq-bars" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                </span>
                 <strong>Live Stream:</strong>
                 {recentRequests.length > 0 ? (
                   <span>
@@ -1070,7 +1080,9 @@ export default function App() {
               <div className="kpi-card">
                 <div>
                   <div className="kpi-label">Total Gateway Requests</div>
-                  <div className="kpi-value">{summary?.total_requests ?? 0}</div>
+                  <div className="kpi-value">
+                    <AnimatedNumber value={summary?.total_requests ?? 0} />
+                  </div>
                   <div className="kpi-sub">
                     <span className="hl-cyan">
                       {formatBytes(summary?.total_bytes_served ?? 0)}
@@ -1088,11 +1100,15 @@ export default function App() {
                     className="kpi-value"
                     style={{ color: "var(--emerald)" }}
                   >
-                    {summary?.hit_ratio_pct ?? 0}%
+                    <AnimatedNumber
+                      value={summary?.hit_ratio_pct ?? 0}
+                      decimals={1}
+                      suffix="%"
+                    />
                   </div>
                   <div className="kpi-sub">
                     <span className="hl-emerald">
-                      {summary?.cache_hits ?? 0}
+                      <AnimatedNumber value={summary?.cache_hits ?? 0} />
                     </span>{" "}
                     edge hits ·{" "}
                     <span className="hl-gold">
@@ -1115,7 +1131,11 @@ export default function App() {
                     className="kpi-value"
                     style={{ color: "var(--primary)" }}
                   >
-                    {summary?.origin_offload_pct ?? 0}%
+                    <AnimatedNumber
+                      value={summary?.origin_offload_pct ?? 0}
+                      decimals={1}
+                      suffix="%"
+                    />
                   </div>
                   <div className="kpi-sub">
                     <span className="hl-violet">
@@ -1139,7 +1159,11 @@ export default function App() {
                 <div>
                   <div className="kpi-label">Avg Gateway Latency</div>
                   <div className="kpi-value" style={{ color: "var(--indigo)" }}>
-                    {summary?.avg_latency_ms ?? 0} ms
+                    <AnimatedNumber
+                      value={summary?.avg_latency_ms ?? 0}
+                      decimals={2}
+                      suffix=" ms"
+                    />
                   </div>
                   <div className="kpi-sub">
                     Origin delay sim:{" "}
