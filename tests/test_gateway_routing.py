@@ -100,7 +100,12 @@ async def test_purge_fans_out_to_all_edges_and_records_analytics(gateway_cluster
         assert summary["origin_fetches"] == 6
 
         db_info = (await client.post("/api/database/checkpoint", headers={"X-Admin-Key": "test-admin-key"})).json()
-        assert len(db_info["databases"]) == 5
+        assert len(db_info["databases"]) == 6
         services = {d["service"]: d for d in db_info["databases"]}
         assert services["gateway"]["reachable"] is True
         assert any(t["name"] == "request_logs" and t["row_count"] == 9 for t in services["gateway"]["tables"])
+        unified = services["unified (CEO Master DB)"]
+        assert unified["reachable"] is True
+        assert any(t["name"] == "request_logs" and t["row_count"] == 9 for t in unified["tables"])
+        assert any(t["name"] == "edge_cache_entries" and t["row_count"] == 3 for t in unified["tables"])
+        assert any(t["name"] == "origin_assets" and t["row_count"] == 2 for t in unified["tables"])

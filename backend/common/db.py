@@ -4,8 +4,19 @@ import json
 import sqlite3
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+
+def _fmt_ts(ts: float | None) -> str:
+    """Format a Unix timestamp into human-readable local time for SQLite viewers."""
+    if not ts:
+        return ""
+    try:
+        return datetime.fromtimestamp(float(ts)).strftime("%Y-%m-%d %H:%M:%S")
+    except (ValueError, OSError, OverflowError):
+        return ""
 
 
 class _BaseSQLiteStore:
@@ -565,3 +576,335 @@ class GatewayAnalyticsDB(_BaseSQLiteStore):
         with self._lock:
             self._conn.execute("DELETE FROM request_logs")
             self._conn.commit()
+
+
+class UnifiedMasterDB:
+    """Single-file unified SQLite database for executive reporting and DB Browser for SQLite.
+
+    Uses journal_mode=DELETE so every committed transaction writes straight into the .db file
+    with no pending -wal sidecar buffer hidden from external GUI viewers.
+    """
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(
+            str(self.db_path),
+            check_same_thread=False,
+            timeout=10.0,
+        )
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=DELETE;")
+            self._conn.execute("PRAGMA synchronous=NORMAL;")
+            self._conn.execute("PRAGMA busy_timeout=5000;")
+            self._conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS ceo_kpi_summary (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    total_requests INTEGER NOT NULL DEFAULT 0,
+                    cache_hits INTEGER NOT NULL DEFAULT 0,
+                    stale_served INTEGER NOT NULL DEFAULT 0,
+                    origin_fetches INTEGER NOT NULL DEFAULT 0,
+                    hit_ratio_pct REAL NOT NULL DEFAULT 0.0,
+                    origin_offload_pct REAL NOT NULL DEFAULT 0.0,
+                    avg_latency_ms REAL NOT NULL DEFAULT 0.0,
+                    total_bytes_served INTEGER NOT NULL DEFAULT 0,
+                    healthy_edges INTEGER NOT NULL DEFAULT 0,
+                    total_edges INTEGER NOT NULL DEFAULT 0,
+                    total_origin_assets INTEGER NOT NULL DEFAULT 0,
+                    total_cached_objects INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS request_logs (
+                    id INTEGER PRIMARY KEY,
+                    recorded_at TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    method TEXT NOT NULL,
+                    client_region TEXT NOT NULL,
+                    edge_id TEXT NOT NULL,
+                    cache_status TEXT NOT NULL,
+                    status_code INTEGER NOT NULL,
+                    latency_ms REAL NOT NULL,
+                    bytes_served INTEGER NOT NULL,
+                    origin_contacted TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS origin_assets (
+                    file_path TEXT PRIMARY KEY,
+                    size_bytes INTEGER NOT NULL,
+                    content_type TEXT NOT NULL,
+                    etag TEXT NOT NULL,
+                    cache_control TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS edge_cache_entries (
+                    edge_id TEXT NOT NULL,
+                    region TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    hit_count INTEGER NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    status_code INTEGER NOT NULL,
+                    is_fresh TEXT NOT NULL,
+                    ttl_remaining_sec REAL NOT NULL,
+                    cache_control TEXT NOT NULL,
+                    etag TEXT NOT NULL,
+                    is_negative TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    last_accessed TEXT NOT NULL,
+                    PRIMARY KEY (edge_id, file_path)
+                );
+
+                CREATE TABLE IF NOT EXISTS edge_cluster_status (
+                    edge_id TEXT PRIMARY KEY,
+                    region TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    cached_items INTEGER NOT NULL DEFAULT 0,
+                    cache_bytes INTEGER NOT NULL DEFAULT 0,
+                    max_cache_bytes INTEGER NOT NULL DEFAULT 0,
+                    hits INTEGER NOT NULL DEFAULT 0,
+                    misses INTEGER NOT NULL DEFAULT 0,
+                    coalesced_hits INTEGER NOT NULL DEFAULT 0,
+                    evictions INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS purge_logs (
+                    id INTEGER PRIMARY KEY,
+                    purged_at TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    results_json TEXT NOT NULL
+                );
+                """
+            )
+            self._conn.commit()
+
+    def sync_snapshot(
+        self,
+        *,
+        summary: dict[str, Any],
+        requests: list[dict[str, Any]],
+        purges: list[dict[str, Any]],
+        origin_assets: list[dict[str, Any]] | None = None,
+        edge_caches: list[dict[str, Any]] | None = None,
+        edge_states: dict[str, dict[str, Any]] | None = None,
+    ) -> None:
+        """Atomically mirror all Gateway, Origin, and Edge PoP telemetry into the unified DB."""
+        now_str = _fmt_ts(time.time())
+        with self._lock:
+            self._conn.execute("DELETE FROM request_logs")
+            self._conn.executemany(
+                """
+                INSERT INTO request_logs (
+                    id, recorded_at, file_path, method, client_region, edge_id,
+                    cache_status, status_code, latency_ms, bytes_served, origin_contacted
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        int(r["id"]),
+                        _fmt_ts(r.get("timestamp")),
+                        str(r.get("file_path", "")),
+                        str(r.get("method", "GET")),
+                        str(r.get("client_region", "auto")),
+                        str(r.get("edge_id", "")),
+                        str(r.get("cache_status", "")),
+                        int(r.get("status_code", 200)),
+                        float(r.get("latency_ms", 0.0)),
+                        int(r.get("bytes_served", 0)),
+                        "YES" if r.get("origin_contacted") else "NO",
+                    )
+                    for r in requests
+                ],
+            )
+
+            self._conn.execute("DELETE FROM purge_logs")
+            self._conn.executemany(
+                """
+                INSERT INTO purge_logs (id, purged_at, target, mode, results_json)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        int(p["id"]),
+                        _fmt_ts(p.get("timestamp")),
+                        str(p.get("target", "")),
+                        str(p.get("mode", "")),
+                        json.dumps(p.get("results", {})),
+                    )
+                    for p in purges
+                ],
+            )
+
+            if origin_assets is not None:
+                self._conn.execute("DELETE FROM origin_assets")
+                self._conn.executemany(
+                    """
+                    INSERT INTO origin_assets (
+                        file_path, size_bytes, content_type, etag, cache_control, version, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            str(a.get("file_path", "")),
+                            int(a.get("size_bytes", 0)),
+                            str(a.get("content_type", "")),
+                            str(a.get("etag", "")),
+                            str(a.get("cache_control", "")),
+                            int(a.get("version", 1)),
+                            _fmt_ts(a.get("updated_at")),
+                        )
+                        for a in origin_assets
+                    ],
+                )
+
+            if edge_caches is not None:
+                self._conn.execute("DELETE FROM edge_cache_entries")
+                entry_rows: list[tuple[Any, ...]] = []
+                cluster_rows: list[tuple[Any, ...]] = []
+                for ec in edge_caches:
+                    eid = str(ec.get("edge_id", ""))
+                    region = str(ec.get("region", ""))
+                    state_info = (edge_states or {}).get(eid, {})
+                    metrics = ec.get("metrics") or {}
+                    status_str = (
+                        "healthy"
+                        if ec.get("reachable", True)
+                        else str(state_info.get("status", "offline"))
+                    )
+                    cluster_rows.append(
+                        (
+                            eid,
+                            region,
+                            str(state_info.get("url", "")),
+                            status_str,
+                            int(ec.get("cached_items", len(ec.get("entries", [])))),
+                            int(ec.get("cache_bytes", 0)),
+                            int(ec.get("max_cache_bytes", 0)),
+                            int(metrics.get("hits", 0)),
+                            int(metrics.get("misses", 0)),
+                            int(metrics.get("coalesced_hits", 0)),
+                            int(metrics.get("evictions", 0)),
+                            now_str,
+                        )
+                    )
+                    for item in ec.get("entries", []):
+                        entry_rows.append(
+                            (
+                                eid,
+                                region,
+                                str(item.get("file_path", "")),
+                                int(item.get("hit_count", 0)),
+                                int(item.get("size_bytes", 0)),
+                                int(item.get("status_code", 200)),
+                                "FRESH" if item.get("is_fresh") else "STALE/EXPIRED",
+                                float(item.get("ttl_remaining_sec", 0.0)),
+                                str(item.get("cache_control", "")),
+                                str(item.get("etag", "")),
+                                "YES" if item.get("is_negative") else "NO",
+                                _fmt_ts(item.get("expires_at")),
+                                _fmt_ts(item.get("last_accessed")),
+                            )
+                        )
+                self._conn.executemany(
+                    """
+                    INSERT INTO edge_cache_entries (
+                        edge_id, region, file_path, hit_count, size_bytes, status_code,
+                        is_fresh, ttl_remaining_sec, cache_control, etag, is_negative,
+                        expires_at, last_accessed
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    entry_rows,
+                )
+                self._conn.execute("DELETE FROM edge_cluster_status")
+                self._conn.executemany(
+                    """
+                    INSERT INTO edge_cluster_status (
+                        edge_id, region, url, status, cached_items, cache_bytes,
+                        max_cache_bytes, hits, misses, coalesced_hits, evictions, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    cluster_rows,
+                )
+
+            origin_count = int(
+                self._conn.execute("SELECT COUNT(*) FROM origin_assets").fetchone()[0]
+            )
+            cached_count = int(
+                self._conn.execute("SELECT COUNT(*) FROM edge_cache_entries").fetchone()[0]
+            )
+            healthy_edges = sum(
+                1 for s in (edge_states or {}).values() if s.get("status") == "healthy"
+            )
+            total_edges = len(edge_states or {})
+
+            self._conn.execute(
+                """
+                INSERT INTO ceo_kpi_summary (
+                    id, total_requests, cache_hits, stale_served, origin_fetches,
+                    hit_ratio_pct, origin_offload_pct, avg_latency_ms, total_bytes_served,
+                    healthy_edges, total_edges, total_origin_assets, total_cached_objects,
+                    updated_at
+                ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    total_requests = excluded.total_requests,
+                    cache_hits = excluded.cache_hits,
+                    stale_served = excluded.stale_served,
+                    origin_fetches = excluded.origin_fetches,
+                    hit_ratio_pct = excluded.hit_ratio_pct,
+                    origin_offload_pct = excluded.origin_offload_pct,
+                    avg_latency_ms = excluded.avg_latency_ms,
+                    total_bytes_served = excluded.total_bytes_served,
+                    healthy_edges = excluded.healthy_edges,
+                    total_edges = excluded.total_edges,
+                    total_origin_assets = excluded.total_origin_assets,
+                    total_cached_objects = excluded.total_cached_objects,
+                    updated_at = excluded.updated_at;
+                """,
+                (
+                    int(summary.get("total_requests", 0)),
+                    int(summary.get("cache_hits", 0)),
+                    int(summary.get("stale_served", 0)),
+                    int(summary.get("origin_fetches", 0)),
+                    float(summary.get("hit_ratio_pct", 0.0)),
+                    float(summary.get("origin_offload_pct", 0.0)),
+                    float(summary.get("avg_latency_ms", 0.0)),
+                    int(summary.get("total_bytes_served", 0)),
+                    healthy_edges,
+                    total_edges,
+                    origin_count,
+                    cached_count,
+                    now_str,
+                ),
+            )
+            self._conn.commit()
+
+    def inspect_tables(self) -> dict[str, Any]:
+        """Return database file metadata, table names, and row counts."""
+        with self._lock:
+            table_rows = self._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC"
+            ).fetchall()
+            tables: list[dict[str, Any]] = []
+            for row in table_rows:
+                table_name = str(row["name"])
+                cnt_row = self._conn.execute(
+                    f'SELECT COUNT(*) AS c FROM "{table_name}"'
+                ).fetchone()
+                tables.append({"name": table_name, "row_count": int(cnt_row["c"])})
+        size_bytes = self.db_path.stat().st_size if self.db_path.exists() else 0
+        return {
+            "db_path": str(self.db_path),
+            "size_bytes": size_bytes,
+            "tables": tables,
+        }
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()

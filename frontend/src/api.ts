@@ -417,3 +417,22 @@ export async function checkpointDatabases(adminKey: string): Promise<{
     }
   );
 }
+
+export async function openInDbBrowser(
+  adminKey: string,
+  target = "unified"
+): Promise<{
+  status: string;
+  target: string;
+  db_path: string;
+  message: string;
+}> {
+  return fetchJson(`${GATEWAY_URL}/api/database/open-browser`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-Key": adminKey,
+    },
+    body: JSON.stringify({ target }),
+  });
+}

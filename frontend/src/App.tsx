@@ -8,6 +8,7 @@ import {
   Copy,
   Database,
   Download,
+  ExternalLink,
   Eye,
   FileCode2,
   FileImage,
@@ -57,6 +58,7 @@ import {
   getOriginStats,
   getRecentPurges,
   getRecentRequests,
+  openInDbBrowser,
   purgeCdn,
   saveOriginAsset,
   simulateClientFetch,
@@ -691,11 +693,28 @@ export default function App() {
       const res = await checkpointDatabases(adminKey);
       setDatabases(res.databases);
       showToast(
-        "Flushed all SQLite WAL buffers to .db files — ready in external SQLite viewer!"
+        "Synced Unified Master DB & flushed all SQLite WAL buffers — ready in DB Browser for SQLite!"
       );
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Database checkpoint failed"
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOpenInDbBrowser = async (target = "unified") => {
+    setBusy(true);
+    try {
+      const res = await openInDbBrowser(adminKey, target);
+      showToast(res.message);
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : "Could not launch DB Browser for SQLite"
       );
     } finally {
       setBusy(false);
@@ -2815,15 +2834,24 @@ export default function App() {
                   <span className="title-icon-box">
                     <Database size={17} />
                   </span>
-                  Connected SQLite Databases (Live Storage)
+                  Connected SQLite Databases (DB Browser Ready)
                 </h2>
-                <button
-                  className="btn btn-primary"
-                  disabled={busy}
-                  onClick={handleCheckpointAllDbs}
-                >
-                  <RefreshCw size={14} /> Flush WAL to .db Files
-                </button>
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button
+                    className="btn btn-emerald"
+                    disabled={busy}
+                    onClick={() => handleOpenInDbBrowser("unified")}
+                  >
+                    <ExternalLink size={14} /> Open Unified DB in DB Browser
+                  </button>
+                  <button
+                    className="btn btn-primary"
+                    disabled={busy}
+                    onClick={handleCheckpointAllDbs}
+                  >
+                    <RefreshCw size={14} /> Sync &amp; Flush WAL
+                  </button>
+                </div>
               </div>
 
               <div className="table-wrap">
@@ -2835,7 +2863,7 @@ export default function App() {
                       <th>SQLite File Path</th>
                       <th>Size</th>
                       <th>Tables & Row Counts</th>
-                      <th>Copy Path</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2846,61 +2874,99 @@ export default function App() {
                         </td>
                       </tr>
                     ) : (
-                      databases.map((db) => (
-                        <tr key={db.service}>
-                          <td className="mono">
-                            <strong>{db.service}</strong>
-                            {db.region ? ` (${db.region})` : ""}
-                          </td>
-                          <td>
-                            <span
-                              className={
-                                db.reachable
-                                  ? "badge badge-green"
-                                  : "badge badge-red"
-                              }
-                            >
-                              {db.reachable ? "CONNECTED" : "OFFLINE"}
-                            </span>
-                          </td>
-                          <td className="mono" style={{ fontSize: "0.78rem" }}>
-                            {db.db_path || "—"}
-                          </td>
-                          <td>{formatBytes(db.size_bytes)}</td>
-                          <td>
-                            <div
-                              style={{
-                                display: "flex",
-                                flexWrap: "wrap",
-                                gap: 6,
-                              }}
-                            >
-                              {db.tables.map((t) => (
-                                <span key={t.name} className="badge badge-blue">
-                                  {t.name}: {t.row_count}
+                      databases.map((db) => {
+                        const isUnified = db.service
+                          .toLowerCase()
+                          .startsWith("unified");
+                        const targetKey = isUnified ? "unified" : db.service;
+                        return (
+                          <tr
+                            key={db.service}
+                            className={isUnified ? "row-highlighted" : ""}
+                          >
+                            <td className="mono">
+                              <strong>{db.service}</strong>
+                              {db.region ? ` (${db.region})` : ""}
+                              {isUnified && (
+                                <span
+                                  className="badge badge-green"
+                                  style={{ marginLeft: 8 }}
+                                >
+                                  CEO MASTER DB
                                 </span>
-                              ))}
-                            </div>
-                          </td>
-                          <td>
-                            {db.db_path && (
-                              <button
-                                className="btn"
+                              )}
+                            </td>
+                            <td>
+                              <span
+                                className={
+                                  db.reachable
+                                    ? "badge badge-green"
+                                    : "badge badge-red"
+                                }
+                              >
+                                {db.reachable ? "CONNECTED" : "OFFLINE"}
+                              </span>
+                            </td>
+                            <td className="mono" style={{ fontSize: "0.78rem" }}>
+                              {db.db_path || "—"}
+                            </td>
+                            <td>{formatBytes(db.size_bytes)}</td>
+                            <td>
+                              <div
                                 style={{
-                                  padding: "4px 9px",
-                                  fontSize: "0.74rem",
-                                }}
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(db.db_path);
-                                  showToast(`Copied ${db.db_path}`);
+                                  display: "flex",
+                                  flexWrap: "wrap",
+                                  gap: 6,
                                 }}
                               >
-                                <Copy size={12} /> Copy
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))
+                                {db.tables.map((t) => (
+                                  <span key={t.name} className="badge badge-blue">
+                                    {t.name}: {t.row_count}
+                                  </span>
+                                ))}
+                              </div>
+                            </td>
+                            <td>
+                              {db.db_path && (
+                                <div
+                                  style={{
+                                    display: "flex",
+                                    gap: 6,
+                                    flexWrap: "wrap",
+                                  }}
+                                >
+                                  <button
+                                    className="btn btn-emerald"
+                                    style={{
+                                      padding: "4px 9px",
+                                      fontSize: "0.74rem",
+                                    }}
+                                    disabled={busy}
+                                    onClick={() =>
+                                      handleOpenInDbBrowser(targetKey)
+                                    }
+                                  >
+                                    <ExternalLink size={12} /> Open
+                                  </button>
+                                  <button
+                                    className="btn"
+                                    style={{
+                                      padding: "4px 9px",
+                                      fontSize: "0.74rem",
+                                    }}
+                                    onClick={() => {
+                                      navigator.clipboard?.writeText(db.db_path);
+                                      showToast(`Copied ${db.db_path}`);
+                                    }}
+                                  >
+                                    <Copy size={12} /> Copy
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>

@@ -2,8 +2,12 @@
 
 import asyncio
 import contextlib
+import shutil
+import subprocess
+import sys
 import time
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -12,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from backend.common.db import GatewayAnalyticsDB
+from backend.common.db import GatewayAnalyticsDB, UnifiedMasterDB
 from backend.common.hashing import rank_edges_rendezvous
 from backend.common.security import verify_admin_key
 from backend.gateway.config import GatewaySettings
@@ -31,6 +35,32 @@ class GatewayPurgePayload(BaseModel):
     purge_all: bool = False
 
 
+class OpenDatabaseBrowserPayload(BaseModel):
+    target: str = "unified"
+
+
+def _find_db_browser_exe() -> str | None:
+    """Locate an installed DB Browser for SQLite executable."""
+    candidates = [
+        r"C:\Program Files\DB Browser for SQLite\DB Browser for SQLite.exe",
+        r"C:\Program Files (x86)\DB Browser for SQLite\DB Browser for SQLite.exe",
+    ]
+    for path in candidates:
+        if Path(path).is_file():
+            return path
+    return shutil.which("DB Browser for SQLite") or shutil.which("sqlitebrowser")
+
+
+def _launch_db_browser(viewer_exe: str, db_path: str) -> None:
+    """Launch DB Browser for SQLite detached so the FastAPI event loop never blocks."""
+    popen_kwargs: dict[str, Any] = {}
+    if sys.platform == "win32":
+        popen_kwargs["creationflags"] = (
+            subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        )
+    subprocess.Popen([viewer_exe, db_path], **popen_kwargs)
+
+
 def create_gateway_app(
     settings: GatewaySettings | None = None,
     *,
@@ -41,6 +71,9 @@ def create_gateway_app(
     """Create a configured CDN Gateway FastAPI instance."""
     cfg = settings or GatewaySettings()
     db = GatewayAnalyticsDB(cfg.db_path)
+    master_db = UnifiedMasterDB(cfg.db_path.parent / "edgeflow_cdn.db")
+    master_sync_lock = asyncio.Lock()
+    last_fast_sync_at = 0.0
 
     edge_states: dict[str, dict[str, Any]] = {
         edge["id"]: {
@@ -158,16 +191,68 @@ def create_gateway_app(
             return regional + others
         return hrw_ranked
 
+    async def _sync_master_db(*, include_remote: bool = True) -> None:
+        async with master_sync_lock:
+            summary = db.get_summary()
+            requests_rows = db.get_recent_requests(limit=500)
+            purges_rows = db.get_recent_purges(limit=100)
+            origin_assets: list[dict[str, Any]] | None = None
+            edge_caches: list[dict[str, Any]] | None = None
+
+            if include_remote:
+                async def _fetch_origin_assets() -> list[dict[str, Any]] | None:
+                    try:
+                        async with _use_origin_client() as client:
+                            resp = await client.get(f"{cfg.origin_url}/api/origin/assets")
+                            if resp.status_code == 200:
+                                return list(resp.json().get("assets", []))
+                    except httpx.RequestError:
+                        pass
+                    return None
+
+                async def _fetch_edge_cache(edge: dict[str, str]) -> dict[str, Any]:
+                    try:
+                        async with _use_edge_client(edge["id"]) as client:
+                            resp = await client.get(f"{edge['url']}/api/edge/cache")
+                            if resp.status_code == 200:
+                                return {"reachable": True, **resp.json()}
+                    except httpx.RequestError:
+                        pass
+                    return {
+                        "edge_id": edge["id"],
+                        "region": edge["region"],
+                        "reachable": False,
+                        "entries": [],
+                        "metrics": {},
+                    }
+
+                origin_assets, *edge_caches_list = await asyncio.gather(
+                    _fetch_origin_assets(),
+                    *(_fetch_edge_cache(e) for e in cfg.edges),
+                )
+                edge_caches = list(edge_caches_list)
+
+            master_db.sync_snapshot(
+                summary=summary,
+                requests=requests_rows,
+                purges=purges_rows,
+                origin_assets=origin_assets,
+                edge_caches=edge_caches,
+                edge_states=edge_states,
+            )
+
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         task: asyncio.Task[None] | None = None
         if enable_background_health:
             await _probe_all_edges()
+            await _sync_master_db(include_remote=True)
 
             async def _health_loop() -> None:
                 while True:
                     await asyncio.sleep(cfg.health_probe_interval_seconds)
                     await _probe_all_edges()
+                    await _sync_master_db(include_remote=True)
 
             task = asyncio.create_task(_health_loop())
         try:
@@ -179,6 +264,7 @@ def create_gateway_app(
                     await task
             if shared_tcp_client is not None and not shared_tcp_client.is_closed:
                 await shared_tcp_client.aclose()
+            master_db.close()
 
     app = FastAPI(
         title="EdgeFlow CDN Gateway",
@@ -211,6 +297,7 @@ def create_gateway_app(
 
     app.state.settings = cfg
     app.state.db = db
+    app.state.master_db = master_db
     app.state.edge_states = edge_states
 
     @app.get("/")
@@ -374,6 +461,12 @@ def create_gateway_app(
             origin_contacted=origin_contacted,
         )
 
+        nonlocal last_fast_sync_at
+        now_sync = time.time()
+        if now_sync - last_fast_sync_at >= 0.35:
+            last_fast_sync_at = now_sync
+            await _sync_master_db(include_remote=True)
+
         response_headers = {
             k: v
             for k, v in edge_response.headers.items()
@@ -413,6 +506,7 @@ def create_gateway_app(
         mode = "all" if payload.purge_all else ("prefix" if payload.prefix else "file")
         target = "*" if payload.purge_all else (payload.prefix or payload.file_path or "")
         db.record_purge(target=target, mode=mode, results=results)
+        await _sync_master_db(include_remote=True)
         return {"status": "completed", "mode": mode, "target": target, "edges": results}
 
     @app.post("/api/purge")
@@ -450,6 +544,7 @@ def create_gateway_app(
     ) -> dict[str, str]:
         verify_admin_key(x_admin_key, cfg.admin_key)
         db.clear_logs()
+        await _sync_master_db(include_remote=False)
         return {"status": "cleared"}
 
     @app.get("/api/analytics/purges")
@@ -458,6 +553,8 @@ def create_gateway_app(
 
     @app.get("/api/database/inspect")
     async def inspect_databases() -> dict[str, Any]:
+        await _sync_master_db(include_remote=True)
+
         async def _edge_db(edge: dict[str, str]) -> dict[str, Any]:
             try:
                 async with _use_edge_client(edge["id"]) as client:
@@ -495,12 +592,17 @@ def create_gateway_app(
             _origin_db(),
             *(_edge_db(e) for e in cfg.edges),
         )
+        unified_info = {
+            "service": "unified (CEO Master DB)",
+            "reachable": True,
+            **master_db.inspect_tables(),
+        }
         gateway_info = {
             "service": "gateway",
             "reachable": True,
             **db.inspect_tables(),
         }
-        return {"databases": [gateway_info, origin_info, *edge_infos]}
+        return {"databases": [unified_info, gateway_info, origin_info, *edge_infos]}
 
     @app.post("/api/database/checkpoint")
     async def checkpoint_all_databases(
@@ -525,6 +627,41 @@ def create_gateway_app(
 
         await asyncio.gather(_cp_origin(), *(_cp_edge(e) for e in cfg.edges))
         return await inspect_databases()
+
+    @app.post("/api/database/open-browser")
+    async def open_in_db_browser(
+        payload: OpenDatabaseBrowserPayload | None = None,
+        x_admin_key: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin_key(x_admin_key, cfg.admin_key)
+        target = (payload.target if payload else "unified").strip().lower()
+        snapshot = await checkpoint_all_databases(x_admin_key=x_admin_key)
+
+        chosen_path = str(master_db.db_path)
+        for item in snapshot["databases"]:
+            svc = str(item.get("service", "")).lower()
+            if (target == "unified" and svc.startswith("unified")) or svc == target:
+                if item.get("db_path"):
+                    chosen_path = str(item["db_path"])
+                break
+
+        viewer_exe = _find_db_browser_exe()
+        if not viewer_exe:
+            return {
+                "status": "not_installed",
+                "target": target,
+                "db_path": chosen_path,
+                "message": "DB Browser for SQLite executable was not found automatically.",
+            }
+
+        await asyncio.to_thread(_launch_db_browser, viewer_exe, chosen_path)
+        return {
+            "status": "opened",
+            "target": target,
+            "db_path": chosen_path,
+            "viewer_path": viewer_exe,
+            "message": f"Launched DB Browser for SQLite with {chosen_path}",
+        }
 
     return app
 
