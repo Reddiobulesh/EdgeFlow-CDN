@@ -367,9 +367,14 @@ export default function App() {
     return () => clearInterval(timer);
   }, [autoRefresh, pollIntervalMs, refreshAll]);
 
-  // Real-time Server-Sent Events (SSE) push stream from Gateway
+  const isGatewayOnline = Boolean(!errorMsg && health?.gateway === "healthy");
+
+  // Real-time Server-Sent Events (SSE) push stream from Gateway (only while Gateway is healthy)
   useEffect(() => {
-    if (typeof EventSource === "undefined") return;
+    if (!isGatewayOnline || typeof EventSource === "undefined") {
+      setSseConnected(false);
+      return;
+    }
     let sseSyncTimer: ReturnType<typeof setTimeout> | null = null;
     const es = new EventSource(GATEWAY_STREAM_URL);
 
@@ -407,6 +412,7 @@ export default function App() {
 
     es.onerror = () => {
       setSseConnected(false);
+      es.close();
     };
 
     return () => {
@@ -414,7 +420,7 @@ export default function App() {
       es.close();
       setSseConnected(false);
     };
-  }, [refreshAll]);
+  }, [isGatewayOnline, refreshAll]);
 
   // Continuous live HTTP traffic generator for executive demos
   useEffect(() => {
