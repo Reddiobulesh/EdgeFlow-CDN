@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   BarChart3,
@@ -221,6 +221,21 @@ export default function App() {
   const [recentRequests, setRecentRequests] = useState<RequestLogItem[]>([]);
   const [recentPurges, setRecentPurges] = useState<PurgeLogItem[]>([]);
   const [databases, setDatabases] = useState<SQLiteDatabaseInfo[]>([]);
+  const isRefreshingRef = useRef(false);
+  const activePageRef = useRef<PageId>(activePage);
+  const hasDbsRef = useRef(false);
+
+  useEffect(() => {
+    activePageRef.current = activePage;
+    if (activePage === "analytics") {
+      getDatabaseInspector()
+        .then((res) => {
+          setDatabases(res.databases);
+          hasDbsRef.current = true;
+        })
+        .catch(() => {});
+    }
+  }, [activePage]);
 
   // Request Lab state
   const [simPath, setSimPath] = useState("images/logo.svg");
@@ -290,7 +305,11 @@ export default function App() {
   }, [toastMsg]);
 
   const refreshAll = useCallback(async () => {
+    if (isRefreshingRef.current) return;
+    isRefreshingRef.current = true;
     try {
+      const needDbInspect =
+        activePageRef.current === "analytics" || !hasDbsRef.current;
       const [h, caches, assets, stats, sum, reqs, purges, dbs] =
         await Promise.all([
           getClusterHealth(),
@@ -300,7 +319,9 @@ export default function App() {
           getAnalyticsSummary(),
           getRecentRequests(60),
           getRecentPurges(15),
-          getDatabaseInspector().catch(() => ({ databases: [] })),
+          needDbInspect
+            ? getDatabaseInspector().catch(() => ({ databases: [] }))
+            : Promise.resolve(null),
         ]);
       setHealth(h);
       setEdgeCaches(caches.edges);
@@ -309,7 +330,10 @@ export default function App() {
       setSummary(sum);
       setRecentRequests(reqs.requests);
       setRecentPurges(purges.purges);
-      setDatabases(dbs.databases);
+      if (dbs) {
+        setDatabases(dbs.databases);
+        if (dbs.databases.length > 0) hasDbsRef.current = true;
+      }
       setLastSyncedAt(new Date().toLocaleTimeString());
       setErrorMsg(null);
     } catch (err) {
@@ -318,6 +342,8 @@ export default function App() {
           ? `Cannot reach EdgeFlow Gateway/Origin: ${err.message}`
           : "Failed to load CDN cluster status"
       );
+    } finally {
+      isRefreshingRef.current = false;
     }
   }, []);
 
@@ -964,8 +990,7 @@ export default function App() {
                   </p>
                   <div className="control-strip">
                     <input
-                      className="input mono"
-                      style={{ width: 175, padding: "7px 10px" }}
+                      className="input mono input-compact"
                       value={adminKey}
                       onChange={(e) => setAdminKey(e.target.value)}
                       placeholder="Admin Key"
@@ -3021,8 +3046,7 @@ export default function App() {
                   }}
                 >
                   <input
-                    className="input mono"
-                    style={{ width: 175, padding: "7px 10px" }}
+                    className="input mono input-compact"
                     value={logSearch}
                     onChange={(e) => setLogSearch(e.target.value)}
                     placeholder="Search asset or edge..."

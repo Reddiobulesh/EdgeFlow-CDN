@@ -46,8 +46,11 @@ export function ParticleField({ theme }: { theme: "light" | "dark" }) {
 
     const pointer = { x: -9999, y: -9999, active: false };
     const shockwaves: ClickShockwave[] = [];
+    const particleCount = width < 768 ? 18 : 36;
+    const maxLinkDist = width < 768 ? 120 : 145;
+    const maxLinkDistSq = maxLinkDist * maxLinkDist;
 
-    const particles: Particle[] = Array.from({ length: 56 }, (_, idx) => ({
+    const particles: Particle[] = Array.from({ length: particleCount }, (_, idx) => ({
       x: Math.random() * width,
       y: Math.random() * height,
       vx: (Math.random() - 0.5) * 0.55,
@@ -112,6 +115,10 @@ export function ParticleField({ theme }: { theme: "light" | "dark" }) {
     window.addEventListener("pointerdown", handlePointerDown, { passive: true });
 
     const render = () => {
+      if (document.hidden) {
+        animId = requestAnimationFrame(render);
+        return;
+      }
       t += 0.016;
       ctx.clearRect(0, 0, width, height);
 
@@ -197,13 +204,14 @@ export function ParticleField({ theme }: { theme: "light" | "dark" }) {
           const q = particles[j];
           const dx = p.x - q.x;
           const dy = p.y - q.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 145) {
+          const distSq = dx * dx + dy * dy;
+          if (distSq < maxLinkDistSq) {
+            const dist = Math.sqrt(distSq);
             ctx.beginPath();
             ctx.moveTo(p.x, p.y);
             ctx.lineTo(q.x, q.y);
             ctx.strokeStyle = p.color;
-            ctx.globalAlpha = (1 - dist / 145) * (isLight ? 0.14 : 0.22);
+            ctx.globalAlpha = (1 - dist / maxLinkDist) * (isLight ? 0.14 : 0.22);
             ctx.lineWidth = 1;
             ctx.stroke();
           }

@@ -597,7 +597,8 @@ class UnifiedMasterDB:
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=DELETE;")
-            self._conn.execute("PRAGMA synchronous=NORMAL;")
+            self._conn.execute("PRAGMA synchronous=OFF;")
+            self._conn.execute("PRAGMA temp_store=MEMORY;")
             self._conn.execute("PRAGMA busy_timeout=5000;")
             self._conn.executescript(
                 """

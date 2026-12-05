@@ -73,7 +73,9 @@ def create_gateway_app(
     db = GatewayAnalyticsDB(cfg.db_path)
     master_db = UnifiedMasterDB(cfg.db_path.parent / "edgeflow_cdn.db")
     master_sync_lock = asyncio.Lock()
+    background_sync_task: asyncio.Task[None] | None = None
     last_fast_sync_at = 0.0
+    has_synced_once = False
 
     edge_states: dict[str, dict[str, Any]] = {
         edge["id"]: {
@@ -232,7 +234,8 @@ def create_gateway_app(
                 )
                 edge_caches = list(edge_caches_list)
 
-            master_db.sync_snapshot(
+            await asyncio.to_thread(
+                master_db.sync_snapshot,
                 summary=summary,
                 requests=requests_rows,
                 purges=purges_rows,
@@ -240,6 +243,18 @@ def create_gateway_app(
                 edge_caches=edge_caches,
                 edge_states=edge_states,
             )
+            nonlocal has_synced_once
+            has_synced_once = True
+
+    def _schedule_background_sync() -> None:
+        nonlocal background_sync_task, last_fast_sync_at
+        now_ts = time.time()
+        if background_sync_task is not None and not background_sync_task.done():
+            return
+        if now_ts - last_fast_sync_at < 0.8:
+            return
+        last_fast_sync_at = now_ts
+        background_sync_task = asyncio.create_task(_sync_master_db(include_remote=True))
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -262,6 +277,10 @@ def create_gateway_app(
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+            if background_sync_task is not None and not background_sync_task.done():
+                background_sync_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await background_sync_task
             if shared_tcp_client is not None and not shared_tcp_client.is_closed:
                 await shared_tcp_client.aclose()
             master_db.close()
@@ -460,12 +479,7 @@ def create_gateway_app(
             bytes_served=bytes_served,
             origin_contacted=origin_contacted,
         )
-
-        nonlocal last_fast_sync_at
-        now_sync = time.time()
-        if now_sync - last_fast_sync_at >= 0.35:
-            last_fast_sync_at = now_sync
-            await _sync_master_db(include_remote=True)
+        _schedule_background_sync()
 
         response_headers = {
             k: v
@@ -506,7 +520,7 @@ def create_gateway_app(
         mode = "all" if payload.purge_all else ("prefix" if payload.prefix else "file")
         target = "*" if payload.purge_all else (payload.prefix or payload.file_path or "")
         db.record_purge(target=target, mode=mode, results=results)
-        await _sync_master_db(include_remote=True)
+        _schedule_background_sync()
         return {"status": "completed", "mode": mode, "target": target, "edges": results}
 
     @app.post("/api/purge")
@@ -553,7 +567,8 @@ def create_gateway_app(
 
     @app.get("/api/database/inspect")
     async def inspect_databases() -> dict[str, Any]:
-        await _sync_master_db(include_remote=True)
+        if not has_synced_once:
+            await _sync_master_db(include_remote=True)
 
         async def _edge_db(edge: dict[str, str]) -> dict[str, Any]:
             try:
@@ -626,6 +641,7 @@ def create_gateway_app(
                 pass
 
         await asyncio.gather(_cp_origin(), *(_cp_edge(e) for e in cfg.edges))
+        await _sync_master_db(include_remote=True)
         return await inspect_databases()
 
     @app.post("/api/database/open-browser")
