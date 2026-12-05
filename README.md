@@ -1,49 +1,194 @@
 # EdgeFlow CDN
 
-A locally running, fault-tolerant Content Delivery Network (CDN) built with **Python (FastAPI + HTTPX + SQLite)** and a **React + TypeScript** Control Plane dashboard.
+**EdgeFlow CDN** is a real-time, fault-tolerant local Content Delivery Network built with **Python (FastAPI, HTTPX, SQLite)** and a responsive **React + TypeScript + Vite** Control Plane.
 
-EdgeFlow CDN runs **1 authoritative Origin server**, **3 regional Edge PoP servers** (`edge-1` `us-east`, `edge-2` `eu-west`, `edge-3` `ap-south`), and **1 intelligent CDN Gateway** on a single machine.
+It orchestrates **5 live HTTP servers** on a single host—**1 Authoritative Origin**, **3 Regional Edge PoPs** (`edge-1` `us-east`, `edge-2` `eu-west`, `edge-3` `ap-south`), and **1 Intelligent CDN Gateway**—paired with live **Server-Sent Events (SSE)** push telemetry, per-service SQLite persistence, and a **Unified CEO Master SQLite Database** ready for **DB Browser for SQLite**.
+
+---
+
+## Executive Highlights
+
+| Capability | Implementation |
+| :--- | :--- |
+| **100% Real HTTP & Disk Caching** | Zero mocked responses: Gateway (`:8000`) routes real HTTP/1.1 requests over pooled HTTPX clients to Edge PoPs (`:8101–:8103`) and Origin (`:8001`). |
+| **Real-Time SSE Telemetry Stream** | `GET /api/stream` pushes every live `curl`, browser, or dashboard request directly to the UI in `< 20 ms` (plus optional **Auto-Traffic** live generator). |
+| **Deterministic Cache Locality** | Region-affinity (`X-Client-Region` / `?region=`) + **Rendezvous (HRW) Hashing** (`backend/common/hashing.py`) maps each asset consistently to one primary Edge PoP. |
+| **Stampede & Outage Shielding** | Per-key `asyncio.Lock` **Singleflight coalescing** (`HIT-COALESCED`), **Circuit Breaker Failover**, and RFC **Stale-If-Error** fallback (`503` -> `200 STALE`). |
+| **HTTP Caching Semantics** | Full `Cache-Control` (`s-maxage`, `max-age`, `no-store`, `private`, `no-cache`, `stale-if-error`), `ETag` `304 Not Modified`, `HEAD`, `206 Partial Content`, and `404` Negative Caching. |
+| **Live PC File Upload & Preview** | Upload any file (`.png`, `.jpg`, `.svg`, `.html`, `.json`, binary) straight from your PC to Origin and serve + preview it through Edge PoPs immediately. |
+| **Unified SQLite + DB Browser** | Per-service WAL SQLite databases auto-sync asynchronously into `storage/edgeflow_cdn.db` with human-readable timestamps and 1-click launch in DB Browser for SQLite. |
+| **Responsive Multi-Device UI** | Desktop, tablet, and mobile layouts with Light/Dark themes, interactive pie/timeline charts, animated topology packets, and zero horizontal overflow. |
 
 ---
 
 ## Architecture
 
 ```text
-                    +-----------------------------------+
-                    |   React + TypeScript Dashboard    |
-                    |      http://127.0.0.1:5173        |
-                    +-----------------+-----------------+
-                                      |
-                                      v
-+--------------+    +-----------------------------------+
-| HTTP Client  +--->+       EdgeFlow CDN Gateway        |
-| (curl/demo)  |    |        http://127.0.0.1:8000      |
-+--------------+    |  - Region + Rendezvous Routing    |
-                    |  - Health Loop & Circuit Breaker  |
-                    |  - Automatic Edge Failover        |
-                    |  - Purge Fan-Out & SQLite Logs    |
-                    +---+-------------+-------------+---+
-                        |             |             |
-          +-------------+             |             +-------------+
-          v                           v                           v
-+-------------------+       +-------------------+       +-------------------+
-| Edge-1 (us-east)  |       | Edge-2 (eu-west)  |       | Edge-3 (ap-south) |
-| 127.0.0.1:8101    |       | 127.0.0.1:8102    |       | 127.0.0.1:8103    |
-| SQLite + LRU Disk |       | SQLite + LRU Disk |       | SQLite + LRU Disk |
-+---------+---------+       +---------+---------+       +---------+---------+
-          |                           |                           |
-          +-------------+-------------+-------------+-------------+
-                        |  (Only on MISS / Revalidate / Bypass)
-                        v
-            +-----------------------------------+
-            |      EdgeFlow Origin Server       |
-            |       http://127.0.0.1:8001       |
-            |  - Authoritative Files & ETags    |
-            |  - Range / HEAD / 304 Support     |
-            |  - Fault & Delay Simulation       |
-            |  - SQLite Asset Registry          |
-            +-----------------------------------+
+                    +-------------------------------------------+
+                    |   React + TypeScript Control Plane UI     |
+                    |          http://127.0.0.1:5173            |
+                    |   (SSE Live Stream + Charts + SQLite UI)  |
+                    +---------------------+---------------------+
+                                          |  /gw  &  /api/stream (SSE)
+                                          v
++------------------+    +-------------------------------------------+
+| HTTP Clients     +--->+         EdgeFlow CDN Gateway              |
+| (curl / Browser /|    |          http://127.0.0.1:8000             |
+|  scripts/demo)   |    |  - Region Affinity + Rendezvous Hashing   |
++------------------+    |  - Background Health Loop & CircuitBreak  |
+                        |  - Transparent Edge Failover              |
+                        |  - Multi-Edge Purge Fan-Out               |
+                        |  - gateway.db (WAL) -> edgeflow_cdn.db    |
+                        +------+--------------+--------------+------+
+                               |              |              |
+              +----------------+              |              +----------------+
+              v                               v                               v
++---------------------------+   +---------------------------+   +---------------------------+
+|    Edge-1 (us-east)       |   |    Edge-2 (eu-west)       |   |    Edge-3 (ap-south)      |
+|    http://127.0.0.1:8101  |   |    http://127.0.0.1:8102  |   |    http://127.0.0.1:8103  |
+| - Disk Objects + SQLite   |   | - Disk Objects + SQLite   |   | - Disk Objects + SQLite   |
+| - Singleflight + LRU      |   | - Singleflight + LRU      |   | - Singleflight + LRU      |
++-------------+-------------+   +-------------+-------------+   +-------------+-------------+
+              |                               |                               |
+              +-------------------------------+-------------------------------+
+                                              |  (Only on MISS / 304 Revalidate / BYPASS)
+                                              v
+                                +-----------------------------------+
+                                |      EdgeFlow Origin Server       |
+                                |       http://127.0.0.1:8001       |
+                                |  - Authoritative Files & ETags    |
+                                |  - Binary & Text Uploads          |
+                                |  - 206 Range / HEAD / 304 Support |
+                                |  - Chaos Fault & Delay Simulator  |
+                                |  - origin.db (SQLite Registry)    |
+                                +-----------------------------------+
 ```
+
+---
+
+## Is This Real-Time or Hardcoded?
+
+Every metric, header, file serve, cache eviction, failover, and SQLite row in EdgeFlow CDN is **100% live and dynamically computed**:
+
+- **Real Live Execution**:
+  - Starting the stack launches 5 independent FastAPI/Uvicorn servers on ports `8000`, `8001`, `8101`, `8102`, `8103`.
+  - Requests hit real Origin/Edge disk storage, compute streaming SHA-256 `ETag`s, parse real HTTP headers, execute real `asyncio.Lock` singleflight coalescing, record latencies, write SQLite rows, and stream events live over `GET /api/stream` (SSE).
+  - You can upload any new file from your computer in **Origin & Chaos**, fetch it via `curl` or **Request Lab**, inspect cached bytes on disk, purge it across all Edge PoPs, or simulate an Edge crash / Origin `503` outage and observe real fallback behavior.
+- **Explicitly Simulated Parts (Single-Machine Scope)**:
+  - **Initial Starter Assets (`scripts/seed_origin.py`)**: Seeds 7 starter sample files (`index.html`, `styles/main.css`, `scripts/app.js`, `images/logo.svg`, `docs/guide.txt`, `config/flags.json`, `private/session.json`) on first boot so the dashboard has real content out of the box—you can edit, delete, or upload your own files at any time.
+  - **Geographic Proximity**: Uses `X-Client-Region` / `?region=` headers (`us-east`, `eu-west`, `ap-south`, `auto`) rather than Anycast BGP / GeoDNS.
+  - **Origin Latency / Outage Chaos Controls**: Uses `POST /api/origin/simulate` to inject real `asyncio.sleep` delays or HTTP `503` responses on demand.
+
+---
+
+## Quick Start (Windows PowerShell)
+
+### Root Path
+```powershell
+cd C:\Users\reddi\EdgeFlow-CDN
+```
+
+### Option 1: Single-Command Launcher (Recommended)
+Clears any duplicate EdgeFlow processes, seeds Origin if needed, launches all 5 backend servers, and starts the Vite dashboard ([start.ps1](start.ps1)):
+
+```powershell
+.\start.ps1
+```
+
+### Option 2: Run Backend & Frontend in Separate Terminals
+
+**Terminal 1 — Backend Cluster (`:8000`, `:8001`, `:8101–:8103`)**:
+```powershell
+cd C:\Users\reddi\EdgeFlow-CDN
+.\.venv\Scripts\python.exe -m backend.runner
+```
+
+**Terminal 2 — React Control Plane (`:5173`)**:
+```powershell
+cd C:\Users\reddi\EdgeFlow-CDN\frontend
+npm run dev
+```
+
+Open **`http://127.0.0.1:5173/`** in your desktop, tablet, or phone browser *(use `127.0.0.1` instead of `localhost`)*.
+
+### First-Time Setup (Fresh Machine)
+```powershell
+cd C:\Users\reddi\EdgeFlow-CDN
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+cd C:\Users\reddi\EdgeFlow-CDN\frontend
+npm install
+```
+
+---
+
+## SQLite Persistence & DB Browser for SQLite
+
+EdgeFlow persists state in SQLite across all 5 services **plus** a single **Unified CEO Master Database** (`storage/edgeflow_cdn.db`) maintained asynchronously off the request hot path (`journal_mode=DELETE` so GUI viewers see every commit cleanly):
+
+| Database File | Purpose & Tables |
+| :--- | :--- |
+| `storage/edgeflow_cdn.db` *(Unified Master DB)* | `ceo_kpi_summary`, `request_logs`, `origin_assets`, `edge_cache_entries`, `edge_cluster_status`, `purge_logs` |
+| `storage/gateway.db` | `request_logs`, `purge_logs` (`WAL` mode) |
+| `storage/origin.db` | `assets` (`WAL` mode) |
+| `storage/edge-1/cache.db`, `edge-2/cache.db`, `edge-3/cache.db` | `cache_entries` (`WAL` mode + LRU `last_accessed` index) |
+
+### Opening Your Data in DB Browser for SQLite
+1. Open **`http://127.0.0.1:5173/` → Live Analytics** and click **Open Unified DB in DB Browser** *(automatically flushes WAL buffers, syncs all tables, and opens `storage/edgeflow_cdn.db`)*.
+2. Or launch manually from PowerShell:
+   ```powershell
+   & "C:\Program Files\DB Browser for SQLite\DB Browser for SQLite.exe" "C:\Users\reddi\EdgeFlow-CDN\storage\edgeflow_cdn.db"
+   ```
+
+---
+
+## Automated Tests, Demo & Verification
+
+- **Run Automated Test Suite (`pytest`)**:
+  ```powershell
+  cd C:\Users\reddi\EdgeFlow-CDN
+  .\.venv\Scripts\python.exe -m pytest -v --basetemp=test-temp
+  ```
+- **Run 7-Scenario Automated Live Demo** *(boots an isolated ephemeral 5-server cluster)*:
+  ```powershell
+  cd C:\Users\reddi\EdgeFlow-CDN
+  .\.venv\Scripts\python.exe -m scripts.demo
+  ```
+- **Run Linter & Production Frontend Build**:
+  ```powershell
+  .\.venv\Scripts\python.exe -m ruff check backend tests scripts
+  npm run build --prefix frontend
+  ```
+
+---
+
+## What We Decided to Build and Why (Architecture & Trade-Offs)
+
+1. **Rendezvous (HRW) Hashing + Regional Affinity over Round-Robin**
+   - *Trade-off*: Round-robin spreads identical files across all edges, cutting cache efficiency to `1/N`. Combining regional affinity with HRW guarantees deterministic primary routing per asset while shifting only `~1/N` keys if an Edge PoP fails.
+2. **Transparent Circuit Breaker & Multi-Edge Failover**
+   - *Design*: Background health loops probe every PoP, while inline request handling trips circuit breakers (`502/503/504` or connection errors) and transparently retries the next healthy HRW candidate (`X-Failover-Attempts`).
+3. **Singleflight Stampede Protection (`asyncio.Lock` per key)**
+   - *Design*: Under a 20–50 concurrent request burst for a cold asset, only 1 upstream Origin fetch executes (`X-Cache: MISS`); all simultaneous waiters receive `X-Cache: HIT-COALESCED`.
+4. **Strict HTTP Cache Semantics + Revalidation + Stale-If-Error**
+   - *Design*: Honors `s-maxage`, `max-age`, `no-store`, `private`, `no-cache`, `If-None-Match` (`304`), `206 Range` (on both HIT and MISS), `HEAD`, short-TTL `404` negative caching, and `stale-if-error` resilience during Origin `503` outages.
+5. **Bounded LRU Storage + Atomic Cache Replacement**
+   - *Design*: Streams 64 KB chunks for hashing, writes Edge cache payloads via `.tmp` + `os.replace` atomic swaps, and evicts `last_accessed ASC` entries across both SQLite and disk before exceeding `max_cache_bytes` or `max_cache_items`.
+6. **Asynchronous Off-Path Master DB Mirroring + SSE Push**
+   - *Design*: Authoritative per-service SQLite stores record writes synchronously in sub-millisecond WAL transactions; syncing into the unified reporting database runs asynchronously in a coalesced background task so CDN `/files/*` responses never stall.
+7. **Single Parameterized Edge Codebase**
+   - *Design*: All 3 regional PoPs run the exact same reusable `backend/edge/app.py` (`create_edge_app`) parameterized via `EDGEFLOW_EDGE_*` environment variables.
+
+---
+
+## What We Deliberately Left Out & Assumptions / Limits
+
+- **GeoDNS / Anycast BGP**: Replaced by explicit `X-Client-Region` / `?region=` routing on loopback `127.0.0.1`.
+- **TLS / HTTP/2 / HTTP/3 Termination**: Kept plaintext HTTP/1.1 locally so `curl`, browser devtools, and raw HTTP headers (`ETag`, `Age`, `X-Cache`, `Content-Range`) remain directly inspectable.
+- **On-the-Fly Gzip/Brotli Compression**: Omitted to keep `Content-Range` (`206`) byte offsets and disk cache accounting exact.
+- **Single-Host Bounds**: Origin upload cap defaults to `50 MB`; Edge PoP defaults to `10 MB` / `500` items (larger cacheable files serve with `X-Cache: BYPASS`). Admin routes use configurable `X-Admin-Key` (`edgeflow-admin-key`).
 
 ---
 
@@ -53,164 +198,51 @@ EdgeFlow CDN runs **1 authoritative Origin server**, **3 regional Edge PoP serve
 EdgeFlow-CDN/
 ├── backend/
 │   ├── common/
-│   │   ├── cache_control.py   # Cache-Control header parser (max-age, s-maxage, no-store, no-cache, stale-if-error)
-│   │   ├── db.py              # SQLite stores (WAL mode) for Origin, Edge caches, and Gateway analytics
-│   │   ├── hashing.py         # Rendezvous (HRW) consistent hashing for cache locality
-│   │   └── security.py        # Safe path resolution, streaming SHA-256 hashing, admin API key check
-│   ├── origin/
-│   │   ├── app.py             # Authoritative Origin server + asset management & fault simulator
-│   │   └── config.py          # Origin settings (pydantic-settings)
-│   ├── edge/
-│   │   ├── app.py             # Single reusable Edge PoP factory (LRU, singleflight, 304, stale-if-error)
-│   │   └── config.py          # Parameterized Edge settings per instance
-│   ├── gateway/
-│   │   ├── app.py             # Gateway routing, circuit breaker, failover, purge fan-out, analytics API
-│   │   └── config.py          # Gateway settings & registered edge topology
-│   └── runner.py              # Single-command launcher for all 5 backend servers
-├── frontend/                  # React + TypeScript + Vite Control Plane UI
-│   ├── src/
-│   │   ├── App.tsx            # Topology, Request/Stampede Simulator, Origin Chaos, SQLite Cache Inspector
-│   │   ├── api.ts             # Typed API client for Gateway & Origin
-│   │   └── styles.css
-│   └── package.json
+│   │   ├── cache_control.py   # RFC Cache-Control parser (max-age, s-maxage, no-store, no-cache, stale-if-error)
+│   │   ├── db.py              # SQLite stores: OriginRegistryDB, EdgeCacheDB, GatewayAnalyticsDB, UnifiedMasterDB
+│   │   ├── hashing.py         # Rendezvous (HRW) consistent hashing
+│   │   └── security.py        # Safe path traversal guard, streaming SHA-256, X-Admin-Key validation
+│   ├── origin/                # Authoritative Origin server (assets, binary PC upload, range/304, chaos fault sim)
+│   ├── edge/                  # Single reusable Edge PoP factory (LRU, singleflight, negative cache, 304, stale)
+│   ├── gateway/               # Gateway router (HRW, failover, purge fan-out, analytics, SSE /api/stream, DB Browser API)
+│   └── runner.py              # Unified 5-server process supervisor
+├── frontend/                  # Responsive React + TypeScript + Vite Control Plane UI
+│   └── src/
+│       ├── App.tsx            # 5-page interactive dashboard (Overview, Request Lab, Edge Caches, Origin/Chaos, Analytics)
+│       ├── api.ts             # Typed API client + SSE stream + binary upload helper
+│       ├── styles.css         # Light/Dark themes, slide-up/hover FX, mobile & tablet responsive layout
+│       └── components/        # TopologyCanvas, AnalyticsCharts (Interactive Donut + Timeline), ParticleField, AnimatedNumber
 ├── scripts/
-│   ├── demo.py                # End-to-end automated proof script demonstrating all CDN capabilities
-│   └── seed_origin.py         # Seeds realistic HTML/CSS/JS/SVG/JSON/TXT sample website assets
-├── tests/
-│   ├── conftest.py            # Isolated workspace fixtures
-│   ├── test_origin.py         # Origin serving, ETag 304, HEAD, Range, traversal protection, auth
-│   ├── test_edge_cache.py     # HIT/MISS, 304 revalidation, no-store, LRU eviction, persistence, singleflight, stale-if-error, 404 negative cache
-│   ├── test_gateway_routing.py# Rendezvous locality, region affinity, failover, circuit breaker, purge fan-out, analytics
-│   └── test_end_to_end.py     # Live 5-process TCP HTTP integration test
+│   ├── demo.py                # Standalone 7-scenario automated proof script
+│   └── seed_origin.py         # Starter sample website asset seeder
+├── tests/                     # Origin, Edge Cache, Gateway Routing, and live 5-process E2E tests
+├── start.ps1                  # One-command Windows PowerShell cluster + UI launcher
 ├── pytest.ini
 └── requirements.txt
 ```
 
 ---
 
-## How to Run
-
-### 1. Backend Setup & Launch (All 5 Servers)
-
-```bash
-# Activate virtual environment (or create one with: python -m venv .venv)
-# Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
-# macOS / Linux:
-# source .venv/bin/activate
-
-pip install -r requirements.txt
-
-# Starts Origin (:8001), Edge-1 (:8101), Edge-2 (:8102), Edge-3 (:8103), Gateway (:8000)
-python -m backend.runner
-```
-
-This automatically seeds sample website files (`index.html`, `styles/main.css`, `scripts/app.js`, `images/logo.svg`, `docs/guide.txt`, `config/flags.json`, `private/session.json`) into `storage/origin/`.
-
-### 2. Frontend Dashboard (Optional UI Control Plane)
-
-In a second terminal (while `backend.runner` is running):
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Open **http://127.0.0.1:5173** in your browser to inspect live edge health, fire single or 20x concurrent burst requests, simulate Origin latency or 503 outages, edit Origin files, purge caches, and inspect SQLite cache entries and request logs.
-
-### 3. Run Automated Tests
-
-```bash
-python -m pytest
-```
-
-*(If running in a restricted Windows sandbox where `%TEMP%` is not writable, pass `--basetemp=test-temp`.)*
-
-### 4. Run the Automated Demo Script
-
-No separate server setup required — the demo boots an isolated 5-server cluster on free ephemeral ports, executes 7 live scenarios, and cleans up after itself:
-
-```bash
-python -m scripts.demo
-```
-
----
-
-## What We Decided to Build and Why
-
-A real CDN must do much more than copy files on request. Below are the core engineering problems we identified and how EdgeFlow handles them:
-
-1. **Rendezvous (HRW) Hashing + Regional Affinity instead of Round-Robin**
-   - *Why*: Naive round-robin distributes requests for the same file across all 3 edges, turning 3 requests for `styles/main.css` into 3 cache misses and 3 Origin hits.
-   - *Design*: If `X-Client-Region` (or `?region=`) is given, the Gateway prefers the healthy edge in that region (`us-east` -> `edge-1`, `eu-west` -> `edge-2`, `ap-south` -> `edge-3`). Otherwise (or for fallback), **Rendezvous Hashing** deterministically maps a file path to the same primary edge, keeping caches warm and moving only ~1/N keys if an edge goes down.
-
-2. **Automatic Failover & Circuit Breaker**
-   - *Why*: Health checks before every request add latency and still don't protect against an edge dying mid-request.
-   - *Design*: The Gateway runs a background health probe loop and tracks consecutive failures per edge. If a selected edge fails or returns `502/503/504`, the Gateway trips its circuit breaker (`open_circuit` for a cooldown window) and **transparently retries the request on the next healthy candidate edge** (`X-Failover-Attempts`).
-
-3. **Singleflight Request Coalescing (Cache Stampede Protection)**
-   - *Why*: When a popular file expires or starts cold and 50 visitors request it simultaneously, all 50 would hit the Origin at once and overload it.
-   - *Design*: Each Edge server maintains per-key `asyncio.Lock` coalescing. Only 1 request fetches from Origin (`X-Cache: MISS`); concurrent followers wait for that fetch and receive the cached result (`X-Cache: HIT-COALESCED`).
-
-4. **HTTP Cache-Control Semantics & Conditional Revalidation (`304`)**
-   - *Why*: Blindly caching every file for a fixed 60 seconds violates origin intent and wastes bandwidth on unchanged files after TTL expiry.
-   - *Design*: Edge parses `s-maxage`, `max-age`, `no-store`, `private`, `no-cache`, and `stale-if-error`. `no-store`/`private` responses return `X-Cache: BYPASS`. When a cached file expires (or has `no-cache`), the Edge sends `If-None-Match` / `If-Modified-Since` to Origin; if Origin replies `304 Not Modified`, Edge refreshes its TTL (`X-Cache: REVALIDATED`) without re-downloading the body. Clients also receive `304` directly from Edge when their `If-None-Match` matches.
-
-5. **Stale-If-Error Resilience**
-   - *Why*: If the Origin crashes or becomes unreachable after a file's TTL expires, returning `502` unnecessarily breaks visitors even though the edge still holds a valid previous copy.
-   - *Design*: Within the `stale-if-error` window, if Origin fails or returns `5xx`, the Edge serves the cached file with `X-Cache: STALE` and `Warning: 110 - "Response is Stale"`.
-
-6. **Bounded Storage, LRU Eviction & SQLite Persistence**
-   - *Why*: In-memory cache metadata is lost when an edge restarts, and unbounded disk caching eventually fills the server disk.
-   - *Design*: Each Edge persists its cache index in SQLite (`WAL` mode) alongside disk objects, so warm caches survive restarts. Before writing a new entry, Edge enforces `max_cache_bytes` and `max_cache_items` by evicting the least-recently-accessed entries (`last_accessed ASC`) from both SQLite and disk.
-
-7. **Atomic Cache Writes & Streaming Hashing**
-   - *Why*: Writing directly to the target cache file risks serving truncated files during concurrent reads or interrupted downloads, and `read_bytes()` on a 50 MB file spikes memory.
-   - *Design*: Origin hashes files in 64 KB chunks. Edges write incoming payloads to a unique `.tmp` file and atomically swap via `os.replace`.
-
-8. **Negative Caching (`404` Shielding)**
-   - *Why*: Repeated requests for missing files (`/favicon.ico`, broken links, scanner bots) would otherwise hit the Origin every single time.
-   - *Design*: Edges cache `404` responses briefly (`negative_cache_ttl_seconds = 5`) and serve `X-Cache: NEGATIVE-HIT` until expiry or purge.
-
-9. **Multi-Edge Cache Purge Fan-Out & Security**
-   - *Why*: Updating a file on Origin before TTL expiry leaves stale content on edges unless invalidated across **all** edges.
-   - *Design*: Gateway exposes `POST /api/purge` (single file, prefix, or full purge) and fans out invalidations concurrently to all edges, recording an audit log in SQLite. Admin endpoints (purge, Origin upload/delete, fault simulation) require `X-Admin-Key`. Path resolution (`resolve_safe_path`) blocks `..`, `%2f`, backslashes, and null bytes across all services.
-
-10. **Single Parameterized Edge Codebase**
-    - *Design*: All 3+ edge servers share `backend/edge/app.py` (`create_edge_app`) configured via environment variables (`EDGEFLOW_EDGE_*`) — zero duplicated edge code.
-
----
-
-## What We Deliberately Left Out and Why
-
-- **GeoDNS / Anycast BGP Routing**: Everything runs on a single machine (`127.0.0.1`), so geographic proximity is simulated via `X-Client-Region` / `?region=` headers rather than DNS or BGP.
-- **TLS Termination (HTTPS) & HTTP/2 / HTTP/3**: Local HTTP/1.1 loopback ports avoid certificate trust setup friction while keeping headers and responses inspectable.
-- **Peer-to-Peer Edge Cache Sharing (Origin Shield Hierarchy)**: Edges pull directly from Origin rather than querying sibling edges on miss; Rendezvous Hashing already concentrates requests for each key on one edge.
-- **On-the-Fly Compression (Gzip/Brotli) & Media Optimization**: Left out to keep byte-range (`206`) serving, ETag integrity, and cache size accounting exact and transparent.
-- **Background `stale-while-revalidate` Refresh**: `cache_control.py` parses `stale-while-revalidate`, while request-path synchronous revalidation + `stale-if-error` were implemented for deterministic testing.
-- **Production Auth / RBAC (JWT/OAuth)**: Replaced by a configurable shared `X-Admin-Key` header (`edgeflow-admin-key` by default) to keep local setup effortless while still guarding admin operations.
-
----
-
-## Assumptions & Limits
-
-- **Single-Host Loopback**: Assumes `127.0.0.1` ports `8000` (Gateway), `8001` (Origin), `8101–8103` (Edges), and `5173` (Dashboard) are available.
-- **File & Cache Limits**: Origin rejects files larger than `50 MB` (`EDGEFLOW_ORIGIN_MAX_FILE_SIZE`); each Edge defaults to `10 MB` / `500` items (`EDGEFLOW_EDGE_MAX_CACHE_BYTES`, `EDGEFLOW_EDGE_MAX_CACHE_ITEMS`). Files larger than `max_cache_bytes` are served with `X-Cache: BYPASS`.
-- **Single Gateway**: The Gateway itself is a single entry process (no multi-gateway active-active clustering in a single-computer assessment).
-- **Cache Key Normalization**: Cache keys are normalized relative file paths (`file_path`); query strings are not part of the cache key (so client `?region=` or browser cache-busters do not fragment the cache).
-
----
-
 ## API Quick Reference
 
-| Service | Endpoint | Purpose |
+| Service | Method & Endpoint | Purpose |
 | :--- | :--- | :--- |
-| Gateway (`:8000`) | `GET/HEAD /files/{path}` | Fetch asset (`X-Client-Region`, `If-None-Match`, `Range` supported) |
-| Gateway (`:8000`) | `GET /edges/health` | Live health check of Gateway, Origin, and all 3 Edges |
-| Gateway (`:8000`) | `GET /api/edges/caches` | Inspect cached SQLite entries across all Edges |
-| Gateway (`:8000`) | `POST /api/purge` | Fan-out purge (`{file_path \| prefix \| purge_all}`) *(requires `X-Admin-Key`)* |
-| Gateway (`:8000`) | `GET /api/analytics/summary` | Cache hit ratio, Origin offload %, latency, top files |
-| Origin (`:8001`) | `GET/HEAD /files/{path}` | Authoritative asset serving with `ETag`, `304`, `206 Range` |
-| Origin (`:8001`) | `PUT /api/origin/assets/{path}` | Create/update Origin file & `Cache-Control` *(requires `X-Admin-Key`)* |
-| Origin (`:8001`) | `POST /api/origin/simulate` | Simulate Origin latency (`ms`) or outage (`503`) *(requires `X-Admin-Key`)* |
+| Gateway (`:8000`) | `GET/HEAD /files/{path}` | Serve asset (`X-Client-Region`, `If-None-Match`, `Range`) |
+| Gateway (`:8000`) | `GET /api/stream` | Live Server-Sent Events (SSE) push feed for requests & purges |
+| Gateway (`:8000`) | `GET /edges/health` | Real-time health of Gateway, Origin, and all 3 Edges |
+| Gateway (`:8000`) | `GET /api/edges/caches` | Inspect SQLite cached objects & hit counters across all Edges |
+| Gateway (`:8000`) | `POST /api/purge` | Purge by `file_path`, `prefix`, or `purge_all` *(requires `X-Admin-Key`)* |
+| Gateway (`:8000`) | `GET /api/analytics/summary` | Cache hit ratio, Origin offload %, latency, status mix, top files |
+| Gateway (`:8000`) | `GET /api/database/inspect` | Live paths, byte sizes, and row counts across all 6 SQLite DBs |
+| Gateway (`:8000`) | `POST /api/database/open-browser` | Sync unified DB & launch DB Browser for SQLite *(requires `X-Admin-Key`)* |
+| Origin (`:8001`) | `PUT /api/origin/assets/{path}` | Create/update UTF-8 asset & `Cache-Control` *(requires `X-Admin-Key`)* |
+| Origin (`:8001`) | `PUT /api/origin/upload/{path}` | Upload any binary/image/document file from PC *(requires `X-Admin-Key`)* |
+| Origin (`:8001`) | `POST /api/origin/simulate` | Simulate Origin delay (`ms`) or outage (`503`) *(requires `X-Admin-Key`)* |
+
+---
+
+## Potential Future Improvements
+
+- **Peer-to-Peer Edge Shielding**: Allow Edges on `MISS` to check sibling PoPs before falling back to Origin.
+- **Background `stale-while-revalidate` Refresh**: Asynchronous background origin refresh when serving within `swr` windows.
+- **Prometheus `/metrics` Export & Alerting Webhooks**: Export histogram latencies and cache hit rates for Grafana/Alertmanager.

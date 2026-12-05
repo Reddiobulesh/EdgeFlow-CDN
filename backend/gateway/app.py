@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 import shutil
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from typing import Any
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from backend.common.db import GatewayAnalyticsDB, UnifiedMasterDB
@@ -76,6 +77,18 @@ def create_gateway_app(
     background_sync_task: asyncio.Task[None] | None = None
     last_fast_sync_at = 0.0
     has_synced_once = False
+    stream_subscribers: set[asyncio.Queue[str]] = set()
+
+    def _publish_stream_event(event: dict[str, Any]) -> None:
+        if not stream_subscribers:
+            return
+        payload = json.dumps(event)
+        for q in list(stream_subscribers):
+            if q.full():
+                with contextlib.suppress(asyncio.QueueEmpty):
+                    q.get_nowait()
+            with contextlib.suppress(asyncio.QueueFull):
+                q.put_nowait(payload)
 
     edge_states: dict[str, dict[str, Any]] = {
         edge["id"]: {
@@ -479,6 +492,21 @@ def create_gateway_app(
             bytes_served=bytes_served,
             origin_contacted=origin_contacted,
         )
+        _publish_stream_event(
+            {
+                "type": "request",
+                "timestamp": time.time(),
+                "file_path": file_path,
+                "method": request.method,
+                "client_region": client_region,
+                "edge_id": selected_edge["id"],
+                "cache_status": cache_status,
+                "status_code": edge_response.status_code,
+                "latency_ms": round(latency_ms, 2),
+                "bytes_served": bytes_served,
+                "origin_contacted": origin_contacted,
+            }
+        )
         _schedule_background_sync()
 
         response_headers = {
@@ -520,8 +548,41 @@ def create_gateway_app(
         mode = "all" if payload.purge_all else ("prefix" if payload.prefix else "file")
         target = "*" if payload.purge_all else (payload.prefix or payload.file_path or "")
         db.record_purge(target=target, mode=mode, results=results)
+        _publish_stream_event(
+            {"type": "purge", "timestamp": time.time(), "target": target, "mode": mode}
+        )
         _schedule_background_sync()
         return {"status": "completed", "mode": mode, "target": target, "edges": results}
+
+    @app.get("/api/stream")
+    async def telemetry_stream(request: Request) -> StreamingResponse:
+        """Real-time Server-Sent Events (SSE) push stream for incoming CDN traffic."""
+        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=64)
+        stream_subscribers.add(queue)
+
+        async def _event_gen() -> AsyncIterator[str]:
+            try:
+                yield "event: connected\ndata: {\"status\":\"live\"}\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    try:
+                        data = await asyncio.wait_for(queue.get(), timeout=15.0)
+                        yield f"event: telemetry\ndata: {data}\n\n"
+                    except TimeoutError:
+                        yield ": keepalive\n\n"
+            finally:
+                stream_subscribers.discard(queue)
+
+        return StreamingResponse(
+            _event_gen(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @app.post("/api/purge")
     async def purge_cdn(

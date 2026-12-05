@@ -40,6 +40,7 @@ import {
   ClusterHealth,
   EdgeCacheSnapshot,
   FetchSimulationResult,
+  GATEWAY_STREAM_URL,
   OriginAsset,
   OriginVsEdgeBenchmark,
   PurgeLogItem,
@@ -64,6 +65,7 @@ import {
   simulateClientFetch,
   simulateOriginFault,
   updateAssetCacheControl,
+  uploadOriginBinaryFile,
 } from "./api";
 import {
   InteractiveDonutChart,
@@ -221,9 +223,12 @@ export default function App() {
   const [recentRequests, setRecentRequests] = useState<RequestLogItem[]>([]);
   const [recentPurges, setRecentPurges] = useState<PurgeLogItem[]>([]);
   const [databases, setDatabases] = useState<SQLiteDatabaseInfo[]>([]);
+  const [sseConnected, setSseConnected] = useState(false);
+  const [autoTraffic, setAutoTraffic] = useState(false);
   const isRefreshingRef = useRef(false);
   const activePageRef = useRef<PageId>(activePage);
   const hasDbsRef = useRef(false);
+  const assetsRef = useRef<OriginAsset[]>([]);
 
   useEffect(() => {
     activePageRef.current = activePage;
@@ -326,6 +331,7 @@ export default function App() {
       setHealth(h);
       setEdgeCaches(caches.edges);
       setOriginAssets(assets.assets);
+      assetsRef.current = assets.assets;
       setOriginStats(stats);
       setSummary(sum);
       setRecentRequests(reqs.requests);
@@ -356,6 +362,73 @@ export default function App() {
     const timer = setInterval(refreshAll, pollIntervalMs);
     return () => clearInterval(timer);
   }, [autoRefresh, pollIntervalMs, refreshAll]);
+
+  // Real-time Server-Sent Events (SSE) push stream from Gateway
+  useEffect(() => {
+    if (typeof EventSource === "undefined") return;
+    let sseSyncTimer: ReturnType<typeof setTimeout> | null = null;
+    const es = new EventSource(GATEWAY_STREAM_URL);
+
+    es.addEventListener("connected", () => {
+      setSseConnected(true);
+    });
+
+    es.addEventListener("telemetry", (ev) => {
+      setSseConnected(true);
+      try {
+        const data = JSON.parse((ev as MessageEvent).data);
+        if (data.type === "request") {
+          const originHit = ["MISS", "REVALIDATED", "BYPASS"].includes(
+            String(data.cache_status || "").toUpperCase()
+          );
+          setActivePacket({
+            id: Date.now() + Math.random(),
+            edgeId: data.edge_id,
+            cacheStatus: data.cache_status,
+            originHit,
+            failoverAttempts: 0,
+            clientRegion: data.client_region || "auto",
+          });
+        }
+      } catch {
+        // Ignore malformed SSE payload
+      }
+      if (!sseSyncTimer) {
+        sseSyncTimer = setTimeout(() => {
+          sseSyncTimer = null;
+          refreshAll();
+        }, 160);
+      }
+    });
+
+    es.onerror = () => {
+      setSseConnected(false);
+    };
+
+    return () => {
+      if (sseSyncTimer) clearTimeout(sseSyncTimer);
+      es.close();
+      setSseConnected(false);
+    };
+  }, [refreshAll]);
+
+  // Continuous live HTTP traffic generator for executive demos
+  useEffect(() => {
+    if (!autoTraffic) return;
+    const regions = ["us-east", "eu-west", "ap-south"];
+    let tick = 0;
+    const timer = setInterval(() => {
+      const list = assetsRef.current.filter((a) => !a.file_path.startsWith("private/"));
+      const target =
+        list.length > 0
+          ? list[tick % list.length].file_path
+          : "index.html";
+      const region = regions[tick % regions.length];
+      tick += 1;
+      simulateClientFetch(target, region, "GET").catch(() => {});
+    }, 1300);
+    return () => clearInterval(timer);
+  }, [autoTraffic]);
 
   const emitPacket = (res: FetchSimulationResult, regionUsed: string) => {
     const originHit = ["MISS", "REVALIDATED", "BYPASS"].includes(
@@ -677,6 +750,36 @@ export default function App() {
     }
   };
 
+  const handleUploadLocalFile = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    try {
+      const cleanName = `uploads/${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+      const res = await uploadOriginBinaryFile(
+        adminKey,
+        cleanName,
+        file,
+        editCacheControl || "public, max-age=30, stale-if-error=300"
+      );
+      setEditPath(res.file_path);
+      setSimPath(res.file_path);
+      showToast(
+        `Uploaded real PC file "${res.file_path}" (${formatBytes(res.size_bytes)}) to Origin!`
+      );
+      await refreshAll();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Local file upload failed"
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleExportLogsJson = () => {
     const blob = new Blob([JSON.stringify(recentRequests, null, 2)], {
       type: "application/json",
@@ -776,10 +879,11 @@ export default function App() {
     (s) => s.cache_status === "MISS"
   );
 
+  const isBinaryImage = /\.(png|jpe?g|gif|webp)$/i.test(simPath);
   const canVisualRender =
     simResult &&
     simResult.status === 200 &&
-    (simPath.endsWith(".svg") || simPath.endsWith(".html"));
+    (simPath.endsWith(".svg") || simPath.endsWith(".html") || isBinaryImage);
 
   const totalByStatus = (summary?.by_status || []).reduce(
     (acc, item) => acc + item.count,
@@ -926,6 +1030,15 @@ export default function App() {
               <RefreshCw size={14} /> Sync
             </button>
             <button
+              className={`btn ${autoTraffic ? "btn-danger" : "btn-violet"}`}
+              style={{ padding: "7px 12px", fontSize: "0.8rem" }}
+              onClick={() => setAutoTraffic((prev) => !prev)}
+              title="Stream real HTTP traffic across regions in real time"
+            >
+              <Activity size={14} />{" "}
+              {autoTraffic ? "Stop Live Stream" : "Auto-Traffic"}
+            </button>
+            <button
               className="btn btn-emerald"
               style={{ padding: "7px 12px", fontSize: "0.8rem" }}
               disabled={busy}
@@ -977,7 +1090,11 @@ export default function App() {
                     <span className={`live-dot ${isOriginDown ? "danger" : ""}`} />
                     {isOriginDown
                       ? "ORIGIN FAULT SIMULATION ACTIVE"
-                      : `REAL-TIME EDGE NETWORK · SYNCED ${lastSyncedAt}`}
+                      : `${
+                          sseConnected
+                            ? "REAL-TIME SSE STREAM CONNECTED"
+                            : "REAL-TIME EDGE NETWORK"
+                        } · SYNCED ${lastSyncedAt}`}
                   </div>
                   <h1 className="hero-title">EdgeFlow CDN Control Plane</h1>
                   <p className="hero-subtitle">
@@ -2006,7 +2123,22 @@ export default function App() {
                   </div>
 
                   {canVisualRender && previewMode === "visual" ? (
-                    simPath.endsWith(".svg") ? (
+                    isBinaryImage ? (
+                      <div className="visual-preview-box">
+                        <img
+                          src={`/gw/files/${encodeURI(
+                            simPath.replace(/^\/+/, "")
+                          )}?_v=${encodeURIComponent(simResult.etag || String(simResult.latencyMs))}`}
+                          alt={simPath}
+                          style={{
+                            maxWidth: "100%",
+                            maxHeight: 200,
+                            borderRadius: 10,
+                            objectFit: "contain",
+                          }}
+                        />
+                      </div>
+                    ) : simPath.endsWith(".svg") ? (
                       <div
                         className="visual-preview-box"
                         dangerouslySetInnerHTML={{
@@ -2569,6 +2701,18 @@ export default function App() {
                 >
                   <Upload size={15} /> Save to Origin
                 </button>
+                <label
+                  className="btn btn-emerald"
+                  style={{ cursor: busy ? "not-allowed" : "pointer" }}
+                >
+                  <Upload size={15} /> Upload Any File from PC
+                  <input
+                    type="file"
+                    hidden
+                    disabled={busy}
+                    onChange={handleUploadLocalFile}
+                  />
+                </label>
                 <button
                   className="btn btn-warn"
                   disabled={busy}

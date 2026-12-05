@@ -8,7 +8,7 @@ from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -45,12 +45,14 @@ def _guess_content_type(path: Path) -> str:
 
 
 def _sync_storage_with_db(storage_dir: Path, db: OriginRegistryDB, default_cc: str) -> None:
-    """Ensure every existing file in origin storage is indexed in SQLite."""
+    """Ensure origin SQLite registry stays 1:1 synced with existing files on disk."""
     storage_dir.mkdir(parents=True, exist_ok=True)
     root = storage_dir.resolve()
+    seen_paths: set[str] = set()
     for path in root.rglob("*"):
         if path.is_file() and not path.name.endswith(".tmp"):
             rel = path.relative_to(root).as_posix()
+            seen_paths.add(rel)
             existing = db.get_asset(rel)
             etag = f'"{sha256_file(path)}"'
             stat = path.stat()
@@ -63,6 +65,9 @@ def _sync_storage_with_db(storage_dir: Path, db: OriginRegistryDB, default_cc: s
                     cache_control=existing["cache_control"] if existing else default_cc,
                     updated_at=stat.st_mtime,
                 )
+    for row in db.list_assets():
+        if row["file_path"] not in seen_paths:
+            db.delete_asset(row["file_path"])
 
 
 def _etag_matches(if_none_match: str | None, etag: str) -> bool:
@@ -219,6 +224,53 @@ def create_origin_app(settings: OriginSettings | None = None) -> FastAPI:
             "etag": etag,
             "size_bytes": len(raw_bytes),
             "cache_control": cache_control,
+            "version": version,
+        }
+
+    @app.put("/api/origin/upload/{file_path:path}")
+    async def upload_binary_asset(
+        file_path: str,
+        request: Request,
+        cache_control: str | None = Query(default=None),
+        x_admin_key: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        verify_admin_key(x_admin_key, cfg.admin_key)
+        target = resolve_safe_path(cfg.storage_dir, file_path, require_exists=False)
+        raw_bytes = await request.body()
+        if len(raw_bytes) > cfg.max_file_size:
+            raise HTTPException(status_code=413, detail="File exceeds maximum allowed size")
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = target.with_name(f".{target.name}.tmp")
+        tmp_path.write_bytes(raw_bytes)
+        os.replace(tmp_path, target)
+
+        rel = target.relative_to(cfg.storage_dir.resolve()).as_posix()
+        etag = f'"{sha256_file(target)}"'
+        content_type = (
+            request.headers.get("content-type", "").split(";")[0].strip()
+            or _guess_content_type(target)
+        )
+        if content_type in ("", "application/octet-stream"):
+            content_type = _guess_content_type(target)
+        existing = db.get_asset(rel)
+        resolved_cc = cache_control or (
+            existing["cache_control"] if existing else cfg.default_cache_control
+        )
+        version = db.upsert_asset(
+            file_path=rel,
+            size_bytes=len(raw_bytes),
+            content_type=content_type,
+            etag=etag,
+            cache_control=resolved_cc,
+        )
+        return {
+            "status": "uploaded",
+            "file_path": rel,
+            "etag": etag,
+            "size_bytes": len(raw_bytes),
+            "content_type": content_type,
+            "cache_control": resolved_cc,
             "version": version,
         }
 

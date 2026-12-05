@@ -4,6 +4,7 @@ export const GATEWAY_URL =
 export const ORIGIN_URL =
   import.meta.env.VITE_ORIGIN_URL ||
   (import.meta.env.DEV ? "/orig" : "http://127.0.0.1:8001");
+export const GATEWAY_STREAM_URL = `${GATEWAY_URL}/api/stream`;
 
 export interface EdgeHealthItem {
   edge_id: string;
@@ -221,6 +222,31 @@ export async function saveOriginAsset(
       }),
     }
   );
+}
+
+export async function uploadOriginBinaryFile(
+  adminKey: string,
+  filePath: string,
+  file: File,
+  cacheControl?: string
+): Promise<{
+  status: string;
+  file_path: string;
+  size_bytes: number;
+  content_type: string;
+}> {
+  const cleanPath = filePath.replace(/^\/+/, "");
+  const query = cacheControl
+    ? `?cache_control=${encodeURIComponent(cacheControl)}`
+    : "";
+  return fetchJson(`${ORIGIN_URL}/api/origin/upload/${encodeURI(cleanPath)}${query}`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": file.type || "application/octet-stream",
+      "X-Admin-Key": adminKey,
+    },
+    body: file,
+  });
 }
 
 export async function updateAssetCacheControl(
