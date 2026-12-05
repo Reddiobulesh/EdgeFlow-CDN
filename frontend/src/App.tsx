@@ -531,6 +531,13 @@ export default function App() {
   const handleBenchmarkOriginVsEdge = async () => {
     setBusy(true);
     try {
+      if (originStats?.simulated_outage) {
+        await simulateOriginFault(
+          adminKey,
+          originStats.simulated_delay_ms,
+          false
+        );
+      }
       // Ensure edge is warmed once if needed, then compare direct Origin vs Edge
       await simulateClientFetch(simPath, simRegion, "GET");
       const bench = await benchmarkOriginVsEdge(simPath, simRegion);
@@ -549,22 +556,35 @@ export default function App() {
   const handleWarmAllEdgesDemo = async () => {
     setBusy(true);
     try {
+      if (originStats?.simulated_outage) {
+        await simulateOriginFault(
+          adminKey,
+          originStats.simulated_delay_ms,
+          false
+        );
+      }
       const assets = ["index.html", "styles/main.css", "images/logo.svg"];
       const regions = ["us-east", "eu-west", "ap-south"];
-      for (const reg of regions) {
-        for (const asset of assets) {
-          const r = await simulateClientFetch(asset, reg, "GET");
-          emitPacket(r, reg);
-        }
+      const warmupPairs = regions.flatMap((reg) =>
+        assets.map((asset) => ({ reg, asset }))
+      );
+      const firstBatch = await Promise.all(
+        warmupPairs.map(async ({ reg, asset }) => ({
+          reg,
+          res: await simulateClientFetch(asset, reg, "GET"),
+        }))
+      );
+      if (firstBatch.length > 0) {
+        const last = firstBatch[firstBatch.length - 1];
+        emitPacket(last.res, last.reg);
       }
-      // Follow-up cache hits to boost hit ratio realistically
-      for (const reg of regions) {
-        await simulateClientFetch("index.html", reg, "GET");
-        await simulateClientFetch("images/logo.svg", reg, "GET");
-      }
+      await Promise.all([
+        ...regions.map((reg) => simulateClientFetch("index.html", reg, "GET")),
+        ...regions.map((reg) => simulateClientFetch("images/logo.svg", reg, "GET")),
+        simulateClientFetch("missing-404.png", "us-east", "GET"),
+        simulateClientFetch("private/session.json", "eu-west", "GET"),
+      ]);
       await simulateClientFetch("missing-404.png", "us-east", "GET");
-      await simulateClientFetch("missing-404.png", "us-east", "GET");
-      await simulateClientFetch("private/session.json", "eu-west", "GET");
       showToast("Warmed all 3 global PoPs and populated live telemetry!");
       await refreshAll();
     } catch (err) {
@@ -577,16 +597,23 @@ export default function App() {
   const handleVisualShowcase = async () => {
     setBusy(true);
     try {
+      if (originStats?.simulated_outage) {
+        await simulateOriginFault(
+          adminKey,
+          originStats.simulated_delay_ms,
+          false
+        );
+      }
       const r1 = await simulateClientFetch("images/logo.svg", "us-east", "GET");
       setSimPath("images/logo.svg");
       setSimResult(r1);
       emitPacket(r1, "us-east");
-      await new Promise((r) => setTimeout(r, 650));
+      await new Promise((r) => setTimeout(r, 220));
 
       const r2 = await simulateClientFetch("images/logo.svg", "us-east", "GET");
       setSimResult(r2);
       emitPacket(r2, "us-east");
-      await new Promise((r) => setTimeout(r, 650));
+      await new Promise((r) => setTimeout(r, 220));
 
       const r3 = await simulateClientFetch("index.html", "ap-south", "GET");
       setSimPath("index.html");
@@ -607,6 +634,14 @@ export default function App() {
     prefix?: string;
     purge_all?: boolean;
   }) => {
+    if (
+      !payload.purge_all &&
+      !payload.file_path?.trim() &&
+      !payload.prefix?.trim()
+    ) {
+      showToast("Enter a file path or prefix to purge.");
+      return;
+    }
     setBusy(true);
     try {
       await purgeCdn(adminKey, payload);
@@ -743,6 +778,10 @@ export default function App() {
   };
 
   const handleViewOriginAsset = async (filePath: string) => {
+    if (/\.(png|jpe?g|gif|webp|svg)$/i.test(filePath)) {
+      setViewedOriginAsset({ path: filePath, content: "__IMAGE__" });
+      return;
+    }
     setBusy(true);
     try {
       const content = await fetchOriginAssetText(filePath);
@@ -752,6 +791,31 @@ export default function App() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const copyText = (text: string, msg: string) => {
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(text)
+        .then(() => showToast(msg))
+        .catch(() => {
+          const el = document.createElement("textarea");
+          el.value = text;
+          document.body.appendChild(el);
+          el.select();
+          document.execCommand("copy");
+          document.body.removeChild(el);
+          showToast(msg);
+        });
+      return;
+    }
+    const el = document.createElement("textarea");
+    el.value = text;
+    document.body.appendChild(el);
+    el.select();
+    document.execCommand("copy");
+    document.body.removeChild(el);
+    showToast(msg);
   };
 
   const handleUploadLocalFile = async (
@@ -1930,10 +1994,9 @@ export default function App() {
                 <button
                   className="btn"
                   style={{ padding: "5px 10px", fontSize: "0.75rem" }}
-                  onClick={() => {
-                    navigator.clipboard?.writeText(curlCommand);
-                    showToast("Copied curl command to clipboard");
-                  }}
+                  onClick={() =>
+                    copyText(curlCommand, "Copied curl command to clipboard")
+                  }
                 >
                   <Copy size={13} /> Copy
                 </button>
@@ -2774,7 +2837,24 @@ export default function App() {
                       Close
                     </button>
                   </div>
-                  <div className="code-box">{viewedOriginAsset.content}</div>
+                  {viewedOriginAsset.content === "__IMAGE__" ? (
+                    <div className="visual-preview-box">
+                      <img
+                        src={`/orig/files/${encodeURI(
+                          viewedOriginAsset.path.replace(/^\/+/, "")
+                        )}?_v=${Date.now()}`}
+                        alt={viewedOriginAsset.path}
+                        style={{
+                          maxWidth: "100%",
+                          maxHeight: 220,
+                          borderRadius: 10,
+                          objectFit: "contain",
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <div className="code-box">{viewedOriginAsset.content}</div>
+                  )}
                 </div>
               )}
 
@@ -3166,10 +3246,12 @@ export default function App() {
                                       padding: "4px 9px",
                                       fontSize: "0.74rem",
                                     }}
-                                    onClick={() => {
-                                      navigator.clipboard?.writeText(db.db_path);
-                                      showToast(`Copied ${db.db_path}`);
-                                    }}
+                                    onClick={() =>
+                                      copyText(
+                                        db.db_path,
+                                        `Copied ${db.db_path}`
+                                      )
+                                    }
                                   >
                                     <Copy size={12} /> Copy
                                   </button>
