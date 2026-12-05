@@ -290,7 +290,10 @@ export default function App() {
 
   const navigate = useCallback((page: PageId) => {
     setActivePage(page);
-    window.location.hash = page;
+    window.history.replaceState(null, "", `#${page}`);
+    if (window.scrollY > 40) {
+      window.scrollTo({ top: 0 });
+    }
   }, []);
 
   useEffect(() => {
@@ -1067,8 +1070,12 @@ export default function App() {
         )}
 
         {/* PAGE 1: OVERVIEW & LIVE TOPOLOGY */}
-        {activePage === "overview" && (
-          <div className="page-stage">
+        <div
+          className={
+            activePage === "overview" ? "page-stage" : "page-stage is-hidden"
+          }
+          aria-hidden={activePage !== "overview"}
+        >
             <section className="hero-banner slide-up-block">
               <div className="hero-video-layer" aria-hidden="true">
                 <video
@@ -1690,12 +1697,15 @@ export default function App() {
               </div>
             </section>
             </ScrollReveal>
-          </div>
-        )}
+        </div>
 
         {/* PAGE 2: REQUEST LAB & SIMULATOR */}
-        {activePage === "lab" && (
-          <div className="page-stage">
+        <div
+          className={
+            activePage === "lab" ? "page-stage" : "page-stage is-hidden"
+          }
+          aria-hidden={activePage !== "lab"}
+        >
             <section className="panel slide-up-block">
               <div className="panel-header">
                 <h2 className="panel-title">
@@ -2165,12 +2175,15 @@ export default function App() {
                 </div>
               )}
             </section>
-          </div>
-        )}
+        </div>
 
         {/* PAGE 3: EDGE CACHES & MULTI-EDGE PURGE */}
-        {activePage === "caches" && (
-          <div className="page-stage">
+        <div
+          className={
+            activePage === "caches" ? "page-stage" : "page-stage is-hidden"
+          }
+          aria-hidden={activePage !== "caches"}
+        >
             <section className="exec-kpi-strip slide-up-block">
               {edgeCaches.map((ec) => {
                 const used = ec.cache_bytes ?? 0;
@@ -2490,12 +2503,15 @@ export default function App() {
               </div>
             </section>
             </ScrollReveal>
-          </div>
-        )}
+        </div>
 
         {/* PAGE 4: ORIGIN VAULT & CHAOS ENGINEERING */}
-        {activePage === "origin" && (
-          <div className="page-stage">
+        <div
+          className={
+            activePage === "origin" ? "page-stage" : "page-stage is-hidden"
+          }
+          aria-hidden={activePage !== "origin"}
+        >
             <section className="panel slide-up-block">
               <div className="panel-header">
                 <h2 className="panel-title">
@@ -2871,14 +2887,16 @@ export default function App() {
               </div>
             </section>
             </ScrollReveal>
-          </div>
-        )}
+        </div>
 
         {/* PAGE 5: LIVE ANALYTICS, INTERACTIVE CIRCLE PIE CHART & GRAPHS */}
-        {activePage === "analytics" && (
-          <div className="page-stage">
-            <ScrollReveal delayMs={40}>
-            <div className="grid-2">
+        <div
+          className={
+            activePage === "analytics" ? "page-stage" : "page-stage is-hidden"
+          }
+          aria-hidden={activePage !== "analytics"}
+        >
+            <div className="grid-2 slide-up-block">
               {/* Interactive Clickable Circle Formation Pie Chart */}
               <section className="panel">
                 <div className="panel-header">
@@ -2912,7 +2930,6 @@ export default function App() {
                 <LatencyTimelineChart requests={recentRequests} />
               </section>
             </div>
-            </ScrollReveal>
 
             <ScrollReveal delayMs={100}>
             <div className="grid-2">
@@ -3305,8 +3322,7 @@ export default function App() {
               </div>
             </section>
             </ScrollReveal>
-          </div>
-        )}
+        </div>
       </div>
 
       {/* Minimal Slim Footer Bar */}
