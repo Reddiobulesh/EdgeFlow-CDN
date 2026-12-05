@@ -1,4 +1,4 @@
-﻿# Unified single-command launcher for EdgeFlow CDN (Backend + Frontend)
+# Unified single-command launcher for EdgeFlow CDN (Backend + Frontend)
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
