@@ -72,6 +72,7 @@ import {
   LatencyTimelineChart,
 } from "./components/AnalyticsCharts";
 import { AnimatedNumber } from "./components/AnimatedNumber";
+import { LiveClock } from "./components/LiveClock";
 import { ParticleField } from "./components/ParticleField";
 import { ScrollReveal } from "./components/ScrollReveal";
 import { PacketPulse, TopologyCanvas } from "./components/TopologyCanvas";
@@ -997,6 +998,7 @@ export default function App() {
           </nav>
 
           <div className="nav-actions">
+            <LiveClock />
             <button
               className="btn"
               style={{ padding: "7px 11px", fontSize: "0.8rem" }}
