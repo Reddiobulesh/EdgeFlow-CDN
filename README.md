@@ -6,6 +6,12 @@ It orchestrates **5 live HTTP servers** on a single host—**1 Authoritative Ori
 
 ---
 
+## Live Demo Video
+
+- **[Watch the Full Live Demo Recording (Google Drive)](https://drive.google.com/file/d/1m30vxm4MOfJ74ZNxgrhuZvTMw1eM8TxY/view?usp=drive_link)** — walks through live regional routing, `20x` Singleflight stampede coalescing, Origin `503` Stale-If-Error resilience, real-time SSE telemetry, SQLite inspection in DB Browser for SQLite, automated tests, and the 7-scenario CLI proof script.
+
+---
+
 ## Executive Highlights
 
 | Capability | Implementation |
@@ -160,6 +166,7 @@ EdgeFlow persists state in SQLite across all 5 services **plus** a single **Unif
 
 ## Automated Tests, Demo & Verification
 
+- **Watch Video Walkthrough**: **[Live Screen Recording on Google Drive](https://drive.google.com/file/d/1m30vxm4MOfJ74ZNxgrhuZvTMw1eM8TxY/view?usp=drive_link)**
 - **Run Automated Test Suite (`pytest`)**:
   ```powershell
   cd C:\Users\reddi\EdgeFlow-CDN
